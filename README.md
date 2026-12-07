@@ -10,6 +10,8 @@ as a dated post to the captain's-log in this repo. A live dashboard shows what i
 This is the Street View port of the "human harness" robot-body experiment: same idea (a mind with a tiny action
 vocabulary and no direct world access), but the body is a Street View camera and the backend executes the verbs.
 
+<img alt="The weird-earth captain's console during a session in northern Iceland: Live view, Agent thought, Map, Scene output, Notes feed, and Memory." src="docs/images/dashboard-full.png" width="960">
+
 ## The loop
 
 ```
@@ -83,10 +85,18 @@ With no token it commits to a local git repo instead (`/workspace/weird-earth/ca
 `http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`.
 Panels: live view · agent thought (streamed tokens/reasoning) · map · Gemini scene output · notes + captain's log · memory stats + recent recalls.
 
+Live view is the current Street View frame and the pose line under it: pano id, heading, pitch, fov, and the photo credit. This frame is the Hverir geothermal area.
+
+<img alt="Live view panel showing the Street View photo of the Hverir geothermal area, captioned with the pano id, heading, pitch, field of view, and photographer credit." src="docs/images/live-view-panel.png" width="720">
+
 The map is [MapLibre GL JS](https://maplibre.org/), loaded pinned from the unpkg CDN (`maplibre-gl@6.21.0`, the ES module and the CSS, no key).
 It renders [OpenFreeMap](https://openfreemap.org/)'s hosted Liberty vector style at `https://tiles.openfreemap.org/styles/liberty`.
 The stack is fully keyless: no registration and no tile-provider key. The Leaflet map and its OSM raster tiles are gone.
 The panel draws the walked path, visit points, and anchor markers. MapLibre 6 needs WebGL2; without it the map panel says so and the other panels keep running on the same SSE stream.
+
+<img alt="Map panel on OpenFreeMap Liberty tiles of northern Iceland around Akureyri and Húsavík: a blue exploration path with breadcrumb dots, a pink current-position marker, and two teal anchor pins." src="docs/images/map-panel-closeup.png" width="576">
+
+OpenFreeMap Liberty tiles, northern Iceland (Akureyri / Húsavík). The blue line is the walked path, the dots along it are breadcrumbs, the pink marker is the current position, and the teal pins are anchors.
 
 ## Configure & run
 
