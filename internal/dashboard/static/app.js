@@ -78,8 +78,7 @@ function journeyEntryHTML(e) {
     const args = Object.entries(e.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
     return `<div class="entry-meta"><span class="type tool">${esc(e.verb)}</span>${ts}<span class="pose dim">turn ${e.turn}</span></div><div class="entry-text">${esc(args)}${e.result ? `<br>${esc(e.result)}` : ""}</div>`;
   }
-  const link = e.url && e.url.startsWith("http") ? `<a href="${esc(e.url)}" target="_blank">⚓ ${esc((e.sha || "").slice(0, 12))}</a>` : `<span class="mono">⚓ ${esc((e.sha || "").slice(0, 12))}</span>`;
-  return `<div class="entry-meta"><span class="type anchor">anchor</span>${ts}<span class="pose dim">${link}</span></div><div class="entry-text"><b>${esc(e.title)}</b>${e.observation ? `<br>${esc(e.observation)}` : ""}</div>`;
+  return `<div class="entry-meta"><span class="type anchor">anchor</span>${ts}<span class="pose dim">⚓ #${esc(e.id)}</span></div><div class="entry-text"><b>${esc(e.title)}</b>${e.observation ? `<br>${esc(e.observation)}` : ""}</div>`;
 }
 
 function renderJourney() {
@@ -108,14 +107,23 @@ function renderLog() {
   const places = new Set(logs.map((d) => d.region).filter(Boolean));
   $("log-summary").innerHTML = `<div class="summary-stat"><b>${logs.length}</b><span>entries loaded</span></div><div class="summary-stat"><b>${places.size}</b><span>regions represented</span></div>`;
   $("log-list").innerHTML = visible.map((d) => {
-    const link = d.url && d.url.startsWith("http") ? `<a href="${esc(d.url)}" target="_blank">${esc((d.sha || "").slice(0, 12))}</a>` : `<span class="mono">${esc((d.sha || "").slice(0, 12))}</span>`;
+    const image = d.id != null && d.has_image ? `<img class="log-image" src="/anchor-images/${encodeURIComponent(d.id)}" alt="Saved captain's-log scene">` : "";
+    const notes = (d.notes || []).map((note) => `<li>${esc(note)}</li>`).join("");
+    const entities = (d.entities || []).map((e) => `<span class="chip noun">${esc(e.entity)} · ${esc(e.type)}</span>`).join("");
+    const objects = (d.objects || []).map((o) => `<span class="chip obj">${esc(o)}</span>`).join("");
+    const sceneDetails = d.description || d.pano || d.weather || entities || objects ? `<details><summary>Scene details</summary>
+      ${d.description ? `<p class="dim">${esc(d.description)}</p>` : ""}
+      <div class="log-meta">${esc(d.pano || "")}${d.weather ? ` · ${esc(d.weather)}` : ""}${d.heading != null ? ` · hdg ${d.heading.toFixed(0)}° · pitch ${d.pitch.toFixed(0)}° · fov ${d.fov.toFixed(0)}°` : ""}</div>
+      <div class="chips">${entities}${objects}</div></details>` : "";
     return `<article class="log-card">
-      <div class="log-meta">${td(d.ts)} · ${link}</div>
+      ${image}
+      <div class="log-meta">${td(d.ts)}</div>
       <h3>${esc(d.title)}</h3>
       ${d.region ? `<div class="log-region dim small">${esc(d.region)}</div>` : ""}
       ${d.observation ? `<p>${esc(d.observation)}</p>` : ""}
-      ${d.description ? `<details><summary>Scene description</summary><p class="dim">${esc(d.description)}</p></details>` : ""}
-      <div class="log-coords mono dim small">${d.lat != null ? `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}` : ""}</div>
+      ${sceneDetails}
+      ${notes ? `<details><summary>Field notes</summary><ul>${notes}</ul></details>` : ""}
+      <div class="log-coords mono dim small">${d.lat != null ? `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)} · hdg ${d.heading?.toFixed(0) ?? "0"}°` : ""}${d.copyright ? ` · ${esc(d.copyright)}` : ""}</div>
     </article>`;
   }).join("");
   $("log-empty").style.display = visible.length ? "none" : "block";
@@ -278,7 +286,7 @@ function anchorMarker(d) {
   try {
     const marker = new maplibre.Marker()
       .setLngLat([d.lng, d.lat])
-      .setPopup(new maplibre.Popup().setHTML(`<b>${esc(d.title)}</b><br>${esc((d.sha || "").slice(0, 12))}`))
+      .setPopup(new maplibre.Popup().setHTML(`<b>${esc(d.title)}</b><br>Captain's log #${esc(d.id)}`))
       .addTo(map);
     if (d.title) marker.getElement().title = d.title;
   } catch (err) {
@@ -370,7 +378,7 @@ const H = {
   },
   anchor(d, ts) {
     anchorMarker(d);
-    journey.push({ type: "anchor", ts, title: d.title, observation: d.observation, sha: d.sha, url: d.url });
+    journey.push({ type: "anchor", ts, title: d.title, observation: d.observation, id: d.id });
     renderJourney();
     logs.unshift({ ...d, ts });
     renderLog();

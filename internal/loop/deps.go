@@ -5,7 +5,6 @@ package loop
 import (
 	"context"
 
-	"github.com/kmesiab/weird-earth/internal/captainslog"
 	"github.com/kmesiab/weird-earth/internal/entities"
 	"github.com/kmesiab/weird-earth/internal/geocode"
 	"github.com/kmesiab/weird-earth/internal/memory"
@@ -54,10 +53,7 @@ type Memory interface {
 	SharedEntities(sceneID int64, ents []entities.Entity) ([]memory.EntityHit, error)
 	SceneCountAtPano(pano string) int
 	DuplicateAnchor(vec []float32, pano string, sceneID int64, threshold float64) (*memory.Anchor, error)
-	InsertAnchor(sceneID int64, title, obs, logRef string) error
+	InsertAnchor(a memory.AnchorEntry) (int64, error)
 	Session() int64
 	Stats() map[string]int
 }
-
-// CaptainsLog persists anchor entries to a local git repository.
-type CaptainsLog = captainslog.Logger

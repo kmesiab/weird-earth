@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kmesiab/weird-earth/internal/captainslog"
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/geo"
 	"github.com/kmesiab/weird-earth/internal/memory"
@@ -24,7 +23,6 @@ type Harness struct {
 	Emb  Embedder
 	Ctx  Context
 	Mem  Memory
-	Log  CaptainsLog
 	Bus  *events.Bus
 	Cam  Camera
 	Logf func(format string, args ...any)
@@ -38,7 +36,7 @@ type Harness struct {
 	lastPose    Camera
 	pendingNote string   // take_notes with no active scene: binds to the next captured scene
 	logNotes    []string // take_notes since the last captain's-log entry
-	Anchors     []captainslog.Result
+	Anchors     int
 	Window      []string // short-term memory: last raw observations
 	WindowSize  int
 }
