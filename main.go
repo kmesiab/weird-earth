@@ -179,10 +179,12 @@ func run(ctx context.Context, argv []string) error {
 	}
 	digest := mem.Digest(35.6595, 139.7005)
 	log.Printf("memory digest at session start:\n%s", digest)
-	if err := d.Run(ctx, h, digest); err != nil {
-		return err
+	runErr := d.Run(ctx, h, digest)
+	if runErr != nil {
+		log.Printf("session ended with error: %v", runErr)
+	} else {
+		log.Printf("session done: %d anchor(s) committed; stats %v", len(h.Anchors), mem.Stats())
 	}
-	log.Printf("session done: %d anchor(s) committed; stats %v", len(h.Anchors), mem.Stats())
 	if *hold > 0 && *addr != "" {
 		log.Printf("holding dashboard for %s", *hold)
 		select {
@@ -190,7 +192,7 @@ func run(ctx context.Context, argv []string) error {
 		case <-ctx.Done():
 		}
 	}
-	return nil
+	return runErr
 }
 
 func report(s loop.ScriptStep, obs loop.Observation) {
