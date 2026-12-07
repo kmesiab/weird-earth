@@ -79,7 +79,7 @@ function journeyEntryHTML(e) {
     return `<div class="entry-meta"><span class="type tool">${esc(e.verb)}</span>${ts}<span class="pose dim">turn ${e.turn}</span></div><div class="entry-text">${esc(args)}${e.result ? `<br>${esc(e.result)}` : ""}</div>`;
   }
   const link = e.url && e.url.startsWith("http") ? `<a href="${esc(e.url)}" target="_blank">⚓ ${esc((e.sha || "").slice(0, 12))}</a>` : `<span class="mono">⚓ ${esc((e.sha || "").slice(0, 12))}</span>`;
-  return `<div class="entry-meta"><span class="type anchor">anchor</span>${ts}<span class="pose dim">${link}</span></div><div class="entry-text"><b>${esc(e.title)}</b></div>`;
+  return `<div class="entry-meta"><span class="type anchor">anchor</span>${ts}<span class="pose dim">${link}</span></div><div class="entry-text"><b>${esc(e.title)}</b>${e.observation ? `<br>${esc(e.observation)}` : ""}</div>`;
 }
 
 function renderJourney() {
@@ -370,7 +370,7 @@ const H = {
   },
   anchor(d, ts) {
     anchorMarker(d);
-    journey.push({ type: "anchor", ts, title: d.title, sha: d.sha, url: d.url });
+    journey.push({ type: "anchor", ts, title: d.title, observation: d.observation, sha: d.sha, url: d.url });
     renderJourney();
     logs.unshift({ ...d, ts });
     renderLog();

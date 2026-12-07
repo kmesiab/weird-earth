@@ -66,6 +66,14 @@ Each anchor becomes `log/YYYY/MM/<utc-stamp>-<slug>.md` + `.jpg`: position, head
 
 `http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Tabs: Live (current frame, thought, map, latest scene, memory) · Journey (searchable thoughts, actions, visits, notes, and anchors) · Summary (searchable captain's-log entries).
 
+The screenshots below use fixture data to show the redesigned tabs:
+
+![Live dashboard](docs/images/dashboard-live-redesign.png)
+
+![Journey history](docs/images/dashboard-journey-redesign.png)
+
+![Captain's log summary](docs/images/dashboard-summary-redesign.png)
+
 The **Live** tab streams the current thought and frame. **Journey** is a searchable timeline of thoughts, moves, notes, tool calls, and log entries; selecting a thought returns to its frame and map location. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each thought so you can read it before the agent moves on.
 
 Live view is the current Street View frame and the pose line under it: pano id, heading, pitch, fov, and the photo credit.
