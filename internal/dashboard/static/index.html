@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>weird-earth · live</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>weird-earth <span class="dim">· captain's console</span></h1>
+  <div id="status" class="pill off">connecting…</div>
+  <div id="pose" class="mono dim"></div>
+</header>
+<main>
+  <section class="panel" id="p-view">
+    <h2>Live view</h2>
+    <div class="viewwrap"><img id="frame" alt="current Street View frame"><div id="frame-empty" class="dim">waiting for first picture…</div></div>
+    <div id="frame-meta" class="mono dim small"></div>
+  </section>
+  <section class="panel" id="p-thought">
+    <h2>Agent thought</h2>
+    <div id="thought" class="thought"></div>
+    <h3>Last tool call</h3>
+    <div id="tool" class="mono small"></div>
+  </section>
+  <section class="panel" id="p-map">
+    <h2>Map</h2>
+    <div id="map"></div>
+  </section>
+  <section class="panel" id="p-scene">
+    <h2>Scene output <span class="dim small">(Gemini structured pass)</span></h2>
+    <div id="scenes"></div>
+  </section>
+  <section class="panel" id="p-notes">
+    <h2>Notes feed</h2>
+    <ul id="notes" class="feed"></ul>
+    <h3>Captain's log</h3>
+    <ul id="anchors" class="feed"></ul>
+  </section>
+  <section class="panel" id="p-mem">
+    <h2>Memory</h2>
+    <div id="stats" class="stats"></div>
+    <h3>Recent recall</h3>
+    <div id="recalls"></div>
+  </section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

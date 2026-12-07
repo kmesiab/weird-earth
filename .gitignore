@@ -1,0 +1,27 @@
+# build artifacts
+/bin/
+/weird-earth
+
+# local env / secrets — never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+session.json
+credentials.json
+service-account*.json
+id_rsa
+id_ed25519
+
+# sqlite + runtime data (defaults live under -data, e.g. /workspace/weird-earth)
+*.db
+*.db-shm
+*.db-wal
+/journal.md
+/frames/
+/captains-log/
+/screenshots-dashboard/
+/demo-run*.log

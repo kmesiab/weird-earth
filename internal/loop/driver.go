@@ -1,0 +1,132 @@
+package loop
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/kmesiab/weird-earth/internal/events"
+	"github.com/kmesiab/weird-earth/internal/llm"
+)
+
+// SystemPrompt is the standing curiosity directive.
+const SystemPrompt = `You are an AI mind wandering inside Google Street View. You have no destination.
+Your standing goal is curiosity: journey the map and find strange, curious, unusual, funny, or beautiful things —
+odd signage, impossible architecture, imagery glitches, things out of place, quiet details most people walk past.
+
+You perceive the world ONLY through pictures you take. After every picture, decide honestly:
+  - Genuinely worth stopping for?  -> drop_anchor with a title and an observation of what is strange and why.
+  - Ordinary, or already seen/logged?  -> drive on (go_forward / turn / search_address somewhere new).
+  - A hunch or something to come back to?  -> take_notes (cheap; it sharpens your memory of this scene).
+Memory tells you when a scene resembles one you've seen (FAMILIAR), when it shares a NAME with an earlier scene
+(SALIENT — follow it up), and which road directions are UNEXPLORED. Prefer the unexplored. Never re-log an oddity.
+Use recall when you wonder whether you've been somewhere or seen something.
+
+Rules: EVERY turn, first write one or two sentences of visible reasoning as plain text (what you notice, what you
+want to find out), THEN call exactly ONE tool and wait. Be exploratory, not task-obsessed.`
+
+// Driver chooses verbs.
+type Driver interface {
+	Run(ctx context.Context, h *Harness, memoryDigest string) error
+}
+
+// ---------- LLM driver ----------
+
+// LLMDriver lets a tool-calling model drive. Reasoning tokens stream to the dashboard.
+type LLMDriver struct {
+	C        *llm.Client
+	Model    string
+	MaxTurns int
+	Images   int // how many recent frames stay in context as images (short-term visual memory)
+}
+
+func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
+	tools := ToolSchemas(h.Tools())
+	msgs := []llm.Message{{Role: "system", Content: SystemPrompt + "\n\n" + digest},
+		{Role: "user", Content: fmt.Sprintf("You are standing at %s. Begin.", h.Cam)}}
+	imagesKept := max(d.Images, 1)
+	for turn := 0; turn < d.MaxTurns; turn++ {
+		h.Bus.Publish(events.KindThought, map[string]any{"start": true})
+		var reasoning strings.Builder
+		m, err := d.C.ChatStream(ctx, llm.ChatRequest{Model: d.Model, Messages: msgs, Tools: tools, MaxTokens: 1500,
+			Reasoning: map[string]any{"effort": "low"}},
+			func(tok string) { h.Bus.Publish(events.KindThought, map[string]any{"delta": tok}) },
+			func(tok string) {
+				reasoning.WriteString(tok)
+				h.Bus.Publish(events.KindThought, map[string]any{"reasoning": tok})
+			})
+		if err != nil {
+			return err
+		}
+		thought, _ := m.Content.(string)
+		if strings.TrimSpace(thought) == "" {
+			thought = reasoning.String()
+		}
+		h.Bus.Publish(events.KindThought, map[string]any{"final": true, "text": thought})
+		if len(m.ToolCalls) == 0 {
+			msgs = append(msgs, m, llm.Message{Role: "user", Content: "Call exactly one tool."})
+			continue
+		}
+		tc := m.ToolCalls[0]
+		m.ToolCalls = m.ToolCalls[:1] // one verb per turn
+		args := map[string]string{}
+		var raw map[string]any
+		_ = json.Unmarshal([]byte(tc.Function.Arguments), &raw)
+		for k, v := range raw {
+			args[k] = fmt.Sprint(v)
+		}
+		h.logf("t%02d %s %v  | %s", h.turn+1, tc.Function.Name, args, clip(strings.TrimSpace(thought), 120))
+		obs := h.Step(ctx, tc.Function.Name, args)
+		msgs = append(msgs, m, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: obs.Text})
+		if obs.Image != nil {
+			msgs = append(msgs, llm.Message{Role: "user", Content: []llm.Part{{Type: "text", Text: "Your picture:"}, llm.JPEGPart(obs.Image)}})
+		}
+		msgs = trimImages(msgs, imagesKept)
+	}
+	return nil
+}
+
+// trimImages keeps only the newest n image messages; older ones collapse to text.
+func trimImages(msgs []llm.Message, n int) []llm.Message {
+	seen := 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if parts, ok := msgs[i].Content.([]llm.Part); ok {
+			seen++
+			if seen > n {
+				msgs[i].Content = "(older picture dropped from short-term memory: " + parts[0].Text + ")"
+			}
+		}
+	}
+	return msgs
+}
+
+// ---------- scripted driver ----------
+
+// ScriptStep is one scripted verb with the "thought" that would have preceded it.
+type ScriptStep struct {
+	Thought string
+	Verb    string
+	Args    map[string]string
+	Show    bool // print the full observation
+}
+
+// ScriptedDriver replays fixed steps (deterministic demo / tests).
+type ScriptedDriver struct {
+	Steps  []ScriptStep
+	Report func(step ScriptStep, obs Observation)
+}
+
+func (d ScriptedDriver) Run(ctx context.Context, h *Harness, _ string) error {
+	for _, s := range d.Steps {
+		h.Bus.Publish(events.KindThought, map[string]any{"final": true, "text": s.Thought})
+		obs := h.Step(ctx, s.Verb, s.Args)
+		if d.Report != nil {
+			d.Report(s, obs)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

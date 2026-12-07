@@ -1,0 +1,13 @@
+.PHONY: build test lint check demo
+build:
+	go build -o bin/weird-earth .
+test:
+	go test -race ./...
+lint:
+	test -z "$$(gofmt -l .)"
+	go vet ./...
+	staticcheck ./...
+	golangci-lint run ./...
+check: lint test build
+demo: build
+	./bin/weird-earth -mode mock -driver script
