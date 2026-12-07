@@ -104,6 +104,21 @@ Flags: `-turn-step -pitch-step -fov-step -vision-model -embed-model -driver-mode
 
 Without `OPENROUTER_API_KEY` the harness falls back to a stub perceiver and a hashing embedder, so the whole loop still runs.
 
+## Docker
+
+The image builds the harness with `golang:1.27` (cgo, for sqlite-vec) and runs it on `gcr.io/distroless/base-debian12` as the non-root user. Dashboard files are embedded in the binary. Keys are read only from the environment at runtime; copy [`.env.example`](.env.example) to a gitignored `.env` and fill them in. Compose loads that file with `env_file: .env`.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+The dashboard is then at http://localhost:8099/dashboard. After the session finishes, the process keeps the dashboard listening (`-hold 8760h`).
+
+Live Street View needs `GOOGLE_MAPS_API_KEY` in `.env`. With that variable unset, `-mode auto` uses the offline mock, which reads `./fixtures/photos`; those fixtures are not copied into the image.
+
+The named volume `weird-earth-data` is mounted at `/data`, and the process is started with `-db /data/memory.db -data /data`. That directory holds the SQLite vector store (`/data/memory.db`, plus the `-wal` and `-shm` sidecars), the journal (`/data/journal.md`), captured frames (`/data/frames`), and the local captain's log (`/data/captains-log`, a git repo used when no GitHub token is set). The volume survives `docker compose down` and `docker compose up`.
+
 ## Terms
 
 Google Maps Platform terms restrict caching Street View imagery and using Maps content for ML/"machine
