@@ -51,7 +51,7 @@ func (p *LLMPerceiver) Name() string { return p.Model }
 func (p *LLMPerceiver) Perceive(ctx context.Context, jpeg []byte) (Perception, error) {
 	t := 0.0
 	m, err := p.C.Chat(ctx, llm.ChatRequest{
-		Model: p.Model, MaxTokens: 2000, Temperature: &t,
+		Model: p.Model, MaxTokens: 1500, Temperature: &t,
 		ResponseFormat: map[string]any{"type": "json_object"},
 		Messages:       []llm.Message{{Role: "user", Content: []llm.Part{{Type: "text", Text: perceivePrompt}, llm.JPEGPart(jpeg)}}},
 	})
