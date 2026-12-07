@@ -8,16 +8,21 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/kmesiab/weird-earth/internal/events"
 )
 
+type logImages interface {
+	AnchorImage(id int64) ([]byte, error)
+}
+
 //go:embed static
 var static embed.FS
 
 // Handler returns the dashboard mux.
-func Handler(bus *events.Bus) http.Handler {
+func Handler(bus *events.Bus, logs logImages) http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /dashboard/", http.StripPrefix("/dashboard/", http.FileServerFS(sub)))
@@ -25,6 +30,21 @@ func Handler(bus *events.Bus) http.Handler {
 		http.Redirect(w, r, "/dashboard/", http.StatusFound)
 	})
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) { serveSSE(w, r, bus) })
+	mux.HandleFunc("GET /anchor-images/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			http.NotFound(w, r)
+			return
+		}
+		image, err := logs.AnchorImage(id)
+		if err != nil || len(image) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		_, _ = w.Write(image)
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	return mux
 }

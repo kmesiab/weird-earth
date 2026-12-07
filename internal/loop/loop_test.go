@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kmesiab/weird-earth/internal/captainslog"
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/geocode"
 	"github.com/kmesiab/weird-earth/internal/memory"
@@ -45,7 +44,7 @@ func newHarness(t *testing.T) *Harness {
 	cfg := DefaultConfig()
 	cfg.JournalPath, cfg.FrameDir = filepath.Join(dir, "journal.md"), filepath.Join(dir, "frames")
 	h := &Harness{Cfg: cfg, SV: streetview.New("K", hc), Geo: geocode.Google{Key: "K", HTTP: hc}, Vis: fixedVision{}, Emb: emb,
-		Ctx: quietCtx{}, Mem: mem, Log: captainslog.LocalGit{Dir: filepath.Join(dir, "log")}, Bus: events.NewBus(50)}
+		Ctx: quietCtx{}, Mem: mem, Bus: events.NewBus(50)}
 	h.Init()
 	return h
 }
@@ -97,8 +96,17 @@ func TestForwardNotesAnchorRecall(t *testing.T) {
 		t.Fatal("journal not written")
 	}
 	o = h.Step(ctx, DropAnchor, map[string]string{"title": "Blank screen", "observation": "A dead billboard."})
-	if !strings.Contains(o.Text, "ANCHOR DROPPED") || !strings.Contains(o.Text, "1 field note") {
+	if !strings.Contains(o.Text, "ANCHOR SAVED TO DATABASE") || !strings.Contains(o.Text, "1 field note") {
 		t.Fatalf("drop_anchor: %q", o.Text)
+	}
+	store := h.Mem.(*memory.Store)
+	anchors := store.History(10)["anchors"].([]map[string]any)
+	if len(anchors) != 1 || !anchors[0]["has_image"].(bool) {
+		t.Fatalf("captain's log wasn't fully stored: %#v", anchors)
+	}
+	image, err := store.AnchorImage(anchors[0]["id"].(int64))
+	if err != nil || len(image) == 0 {
+		t.Fatalf("captain's log image missing from DB: %v", err)
 	}
 	if o := h.Step(ctx, DropAnchor, map[string]string{"title": "again", "observation": "again"}); !strings.Contains(o.Text, "SKIPPED") {
 		t.Fatalf("dedup: %q", o.Text)

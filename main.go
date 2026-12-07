@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/kmesiab/weird-earth/internal/captainslog"
 	"github.com/kmesiab/weird-earth/internal/dashboard"
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/geocode"
@@ -59,12 +58,11 @@ func run(ctx context.Context, argv []string) error {
 	}
 	seed := fl.String("seed", "", "starting address (random when unset)")
 	dbPath := fl.String("db", "/workspace/weird-earth/memory.db", "sqlite-vec memory DB")
-	dataDir := fl.String("data", "/workspace/weird-earth", "frames, journal, local log")
+	dataDir := fl.String("data", "/workspace/weird-earth", "frames and journal")
 	visionModel := fl.String("vision-model", "google/gemini-3.5-flash", "OpenRouter vision model (single structured pass)")
 	embedModel := fl.String("embed-model", "openai/text-embedding-3-small", "OpenRouter embedding model")
 	embedDim := fl.Int("embed-dim", 1536, "embedding dimension")
 	driverModel := fl.String("driver-model", "google/gemini-3.5-flash", "OpenRouter tool-calling model for -driver llm")
-	logSink := fl.String("log", "local", "local")
 	addr := fl.String("http", ":8099", "dashboard listen address (empty to disable)")
 	hold := fl.Duration("hold", 0, "keep the dashboard up this long after the session ends")
 	cfg := loop.DefaultConfig()
@@ -77,9 +75,6 @@ func run(ctx context.Context, argv []string) error {
 		seedVal = randomSeed()
 	}
 	log.Printf("starting at %q", seedVal)
-	if *logSink != "local" {
-		return fmt.Errorf("unknown -log %q", *logSink)
-	}
 	cfg.JournalPath = filepath.Join(*dataDir, "journal.md")
 	cfg.FrameDir = filepath.Join(*dataDir, "frames")
 
@@ -111,12 +106,9 @@ func run(ctx context.Context, argv []string) error {
 		return err
 	}
 
-	sink := captainslog.LocalGit{Dir: filepath.Join(*dataDir, "captains-log")}
-	log.Printf("captain's log: local git repo %s", sink.Where())
-
 	bus := events.NewBus(500)
 	if *addr != "" {
-		srv := &http.Server{Addr: *addr, Handler: dashboard.Handler(bus), ReadHeaderTimeout: 5 * time.Second}
+		srv := &http.Server{Addr: *addr, Handler: dashboard.Handler(bus, mem), ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("dashboard: %v", err)
@@ -126,7 +118,7 @@ func run(ctx context.Context, argv []string) error {
 		log.Printf("dashboard: http://localhost%s/dashboard", *addr)
 	}
 
-	h := &loop.Harness{Cfg: cfg, SV: sv, Geo: geo, Vis: vis, Emb: emb, Ctx: geoctx.New(), Mem: mem, Log: sink, Bus: bus,
+	h := &loop.Harness{Cfg: cfg, SV: sv, Geo: geo, Vis: vis, Emb: emb, Ctx: geoctx.New(), Mem: mem, Bus: bus,
 		Logf: log.Printf}
 	h.Init()
 	log.Printf("session %d · mode=%s · vision=%s · embed=%s · sqlite-vec %s", mem.SessionID, *mode, vis.Name(), emb.Name(), mem.VecVersion())
@@ -151,7 +143,7 @@ func run(ctx context.Context, argv []string) error {
 	if runErr != nil {
 		log.Printf("session ended with error: %v", runErr)
 	} else {
-		log.Printf("session done: %d anchor(s) committed; stats %v", len(h.Anchors), mem.Stats())
+		log.Printf("session done: %d anchor(s) saved to SQLite; stats %v", h.Anchors, mem.Stats())
 	}
 	if *hold > 0 && *addr != "" {
 		log.Printf("holding dashboard for %s", *hold)

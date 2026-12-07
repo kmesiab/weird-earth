@@ -2,7 +2,7 @@
 
 An LLM wanders Google Street View with no destination, looking for **strange, curious, or unusual things**.
 
-It perceives only through pictures it takes, moves with a handful of simple verbs, remembers where it has been and what it has seen, and when something is genuinely odd it **drops anchor**: the frame and a written observation are committed as a dated post to a local captain's log. A live dashboard shows what it sees and thinks.
+It perceives only through pictures it takes, moves with a handful of simple verbs, remembers where it has been and what it has seen, and when something is genuinely odd it **drops anchor**: the frame and a written observation are saved as a captain's-log entry in SQLite. A live dashboard shows what it sees and thinks.
 
 This is the Street View port of the "human harness" robot-body experiment: same idea (a mind with a tiny action vocabulary and no direct world access), but the body is a Street View camera and the backend executes the verbs.
 
@@ -29,11 +29,11 @@ After each picture the model decides: drop anchor, take a note, or drive on. The
 | `go_forward` | take the road link with the smallest angular difference to the heading (≤ 67.5°); set pano, refresh lat/lng, keep heading/pitch/fov | Map Tiles API `POST /v1/createSession {"mapType":"streetview"}` → `GET /v1/streetview/metadata?session&key&panoId` (`links[]`). Fallback if Tiles is unavailable: probe Static metadata 12/25/45 m ahead |
 | `take_picture` | capture → disk → one Gemini pass → embed → memory | `GET maps.googleapis.com/maps/api/streetview?size=640x640&pano&heading&pitch&fov&key` |
 | `search_address {query}` | geocode, then snap to nearest pano | Geocoding API (fallback Nominatim) → Static metadata `?location=lat,lng&radius=50` (the metadata endpoint *is* the pano resolver) |
-| `drop_anchor {title, observation}` | picture (reuses the active one) → dedup check → captain's-log commit | local git |
+| `drop_anchor {title, observation}` | picture (reuses the active one) → dedup check → save captain's-log entry + image | SQLite |
 | `take_notes {note}` | scratchpad: append to `journal.md`, bind to scene memory, buffer for the next log entry | none |
 | `recall {query}` | memory search, no camera change | sqlite-vec kNN + entity match + proximity |
 
-Each verb is a `loop.Tool` (`Name / Description / Schema / Execute(ctx, *Camera, args)`); the OpenAI-style tool schema is generated from them. Clients sit behind interfaces (`StreetView`, `Geocoder`, `Vision`, `Embedder`, `Context`, `Memory`, `CaptainsLog`) so any of them can be swapped.
+Each verb is a `loop.Tool` (`Name / Description / Schema / Execute(ctx, *Camera, args)`); the OpenAI-style tool schema is generated from them. Clients sit behind interfaces (`StreetView`, `Geocoder`, `Vision`, `Embedder`, `Context`, `Memory`) so any of them can be swapped.
 
 ## Perception: one structured Gemini pass per scene
 
@@ -52,15 +52,15 @@ All in `memory.db` (SQLite + [sqlite-vec](https://github.com/asg017/sqlite-vec),
 * **Long-term / semantic**: each scene is embedded (`openai/text-embedding-3-small`, 1536-d, via OpenRouter) over `NOTE ⧺ VISUAL description ⧺ NAMES ⧺ OBJECTS ⧺ LATLNG ⧺ WEATHER (Open-Meteo) ⧺ REGION (Nominatim reverse)`. On every new scene, a kNN query surfaces **FAMILIAR** ("you've seen something like this before", cosine ≥ 0.80).
 * **Entities**: proper nouns go into `entities(scene_id, entity, entity_norm, type)`. A new scene that shares a name with an older one is flagged **SALIENT**. `recall` matches names exactly, by substring, and fuzzily (Levenshtein ≥ 0.75).
 * **Spatial**: every pano visit goes into `visits`; road hints mark each direction `visited` / `UNEXPLORED`; `recall "near here"` does a bounding-box prefilter in SQL plus an exact haversine check.
-* **Anchors**: logged oddities. `drop_anchor` refuses a duplicate: the same pano, or cosine ≥ 0.92 to an anchored scene.
+* **Anchors**: complete captain's-log records in `anchors`, including the observation, field notes, image bytes, and a link to the scene's stored context. `drop_anchor` refuses a duplicate: the same pano, or cosine ≥ 0.92 to an anchored scene.
 * **Short-term**: a rolling window of raw observations in process. The LLM driver keeps the last 2 frames as images; `working` rows let the next session's digest say how the last one ended.
-* **Notes**: a note binds to the *active scene* (the last picture, if the camera hasn't moved) and that scene is re-embedded right away. With no active scene, it binds to the next scene captured. Notes also ride into the next log entry.
+* **Notes**: a note binds to the *active scene* (the last picture, if the camera hasn't moved) and that scene is re-embedded right away. With no active scene, it binds to the next scene captured. Notes also ride into the next database-backed log entry.
 
-Tables: `sessions, visits, scenes(… objects JSON, note …), scene_vec (vec0 float[1536], cosine), entities, anchors, working, meta`.
+Tables: `sessions, visits, scenes(… objects JSON, note …), scene_vec (vec0 float[1536], cosine), entities, anchors(… notes JSON, copyright, image BLOB …), working, meta`.
 
 ## Captain's log
 
-Each anchor becomes `log/YYYY/MM/<utc-stamp>-<slug>.md` + `.jpg`: position, heading, a pano link, why it stopped, the Gemini description, the proper nouns, the objects, weather and region, and any field notes. The entry is committed to a local git repo (`/workspace/weird-earth/captains-log`, or `<data>/captains-log` when `-data` is set).
+The captain's log is stored only in SQLite. Each `anchors` row stores its title, observation, field notes, image BLOB, copyright, and timestamp; its linked scene supplies location, camera pose, description, entities, objects, weather, and region. Existing databases add these columns automatically and copy legacy frame or log images and field notes into SQLite when the old files are still available. Old log files are left untouched; new entries are never written to Git.
 
 ## Dashboard
 
@@ -99,7 +99,7 @@ docker compose up --build
 
 5. Open http://localhost:8099/dashboard
 
-The compose file mounts a named volume (`weird-earth-data`) at `/data`, so the SQLite memory, frames, journal, and captain's log survive `docker compose down`.
+The compose file mounts a named volume (`weird-earth-data`) at `/data`, so the SQLite memory (including captain's-log entries and images), frames, and journal survive `docker compose down`.
 
 ## Configuration
 
@@ -114,7 +114,7 @@ Set these in `.env`:
 
 The session starts at a random location by default. Override with `-seed "<place>"` (e.g. `docker compose up --build` passes no seed; run the binary directly with `-seed`).
 
-Flags: `-turn-step -pitch-step -fov-step -vision-model -embed-model -driver-model -db -data -seed -log local -hold`.
+Flags: `-turn-step -pitch-step -fov-step -vision-model -embed-model -driver-model -db -data -seed -hold`.
 
 `-hold` keeps the dashboard listening after the exploration loop returns. On a loop error the process logs `session ended with error`, leaves the dashboard up for the whole hold window so the failed run can be inspected, then exits with that error. A clean session logs the anchor count and memory stats, holds the same way, and exits 0. The default is `-hold 0`: the process returns immediately and the dashboard comes down with it. An interrupt during the hold ends the wait early. Docker passes `-hold 8760h`.
 
@@ -124,11 +124,11 @@ Without `OPENROUTER_API_KEY`, vision and embeddings fall back to a stub perceive
 
 ## Docker
 
-Multi-stage build. `golang:1.27` compiles the cgo binary (`mattn/go-sqlite3` + sqlite-vec). The runtime image is `gcr.io/distroless/base-debian12:nonroot`, so the process runs as non-root and listens on port 8099. Dashboard assets stay embedded in the binary. Distroless has no package manager, so `git` — the binary, its templates, and the two libraries it needs beyond glibc — is copied in from a `debian:bookworm-slim` stage for the local captain's log.
+Multi-stage build. `golang:1.27` compiles the cgo binary (`mattn/go-sqlite3` + sqlite-vec). The runtime image is `gcr.io/distroless/base-debian12:nonroot`, so the process runs as non-root and listens on port 8099. Dashboard assets stay embedded in the binary.
 
-No secrets are baked into the image. `.dockerignore` keeps `.env`, key files, database files, `journal.md`, `frames`, and `captains-log` out of the build context. Keys arrive only as environment variables at runtime.
+No secrets are baked into the image. `.dockerignore` keeps `.env`, key files, database files, `journal.md`, and `frames` out of the build context. Keys arrive only as environment variables at runtime.
 
-`docker-compose.yml` builds the image, loads a gitignored `.env` (`env_file: .env`; the template is `.env.example`/`env.template`), publishes `8099:8099`, and sets `restart: unless-stopped`. The named volume `weird-earth-data` is mounted at `/data`. The process starts with `-db /data/memory.db -data /data -hold 8760h`. The volume holds the SQLite store (`memory.db` plus the `-wal` and `-shm` sidecars), `journal.md`, captured frames, and the local captain's log (`captains-log`, a git repo). It survives `docker compose down` and is mounted again on the next `up`.
+`docker-compose.yml` builds the image, loads a gitignored `.env` (`env_file: .env`; the template is `.env.example`/`env.template`), publishes `8099:8099`, and sets `restart: unless-stopped`. The named volume `weird-earth-data` is mounted at `/data`. The process starts with `-db /data/memory.db -data /data -hold 8760h`. The volume holds the SQLite store (`memory.db` plus the `-wal` and `-shm` sidecars), including all captain's-log text and images, plus `journal.md` and captured frames. It survives `docker compose down` and is mounted again on the next `up`.
 
 ```bash
 cp env.template .env    # fill in GOOGLE_MAPS_API_KEY and OPENROUTER_API_KEY

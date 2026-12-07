@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kmesiab/weird-earth/internal/captainslog"
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/geo"
 	"github.com/kmesiab/weird-earth/internal/llm"
@@ -301,27 +300,23 @@ func (t dropAnchor) Execute(ctx context.Context, cam *Camera, args map[string]st
 		return Observation{}, err
 	}
 	if dup != nil {
-		return Observation{Text: fmt.Sprintf("ANCHOR SKIPPED (duplicate, similarity %.2f): already logged as %q (%s). Drive on.", dup.Similarity, dup.Title, dup.LogRef)}, nil
+		return Observation{Text: fmt.Sprintf("ANCHOR SKIPPED (duplicate, similarity %.2f): already logged as %q. Drive on.", dup.Similarity, dup.Title)}, nil
 	}
-	res, err := h.Log.Commit(ctx, captainslog.Entry{Time: time.Now(), Title: title, Observation: obs, PanoID: sc.PanoID,
-		Lat: sc.Lat, Lon: sc.Lon, Heading: sc.Heading, Pitch: sc.Pitch, FOV: sc.FOV, Region: sc.Region, Weather: sc.Weather,
-		Description: sc.Description, Entities: sc.Entities, Objects: sc.Objects, Notes: h.logNotes, Copyright: cam.Copyright,
-		Image: img, SessionID: h.Mem.Session(), Turn: h.turn})
+	logNotes := append([]string(nil), h.logNotes...)
+	id, err := h.Mem.InsertAnchor(memory.AnchorEntry{SceneID: sc.ID, Title: title, Observation: obs,
+		Notes: logNotes, Copyright: cam.Copyright, Image: img})
 	if err != nil {
 		return Observation{}, fmt.Errorf("captain's log: %w", err)
 	}
-	notes := len(h.logNotes)
+	notes := len(logNotes)
 	h.logNotes = nil
-	ref := shortSHA(res.SHA) + " " + res.URL
-	if err := h.Mem.InsertAnchor(sc.ID, title, obs, ref); err != nil {
-		return Observation{}, err
-	}
-	h.Anchors = append(h.Anchors, res)
-	h.Bus.Publish(events.KindAnchor, map[string]any{"title": title, "observation": obs, "description": sc.Description, "region": sc.Region, "lat": sc.Lat, "lng": sc.Lon, "sha": res.SHA, "url": res.URL})
-	return Observation{Text: fmt.Sprintf("ANCHOR DROPPED: %q committed (%s), with %d field note(s). Scene #%d remembered as logged.", title, ref, notes, sc.ID), Image: img}, nil
+	h.Anchors++
+	h.Bus.Publish(events.KindAnchor, map[string]any{"id": id, "title": title, "observation": obs, "description": sc.Description,
+		"region": sc.Region, "lat": sc.Lat, "lng": sc.Lon, "notes": logNotes, "copyright": cam.Copyright, "has_image": len(img) > 0,
+		"pano": sc.PanoID, "heading": sc.Heading, "pitch": sc.Pitch, "fov": sc.FOV, "weather": sc.Weather,
+		"objects": sc.Objects, "entities": sc.Entities})
+	return Observation{Text: fmt.Sprintf("ANCHOR SAVED TO DATABASE: %q, with %d field note(s). Scene #%d remembered as logged.", title, notes, sc.ID), Image: img}, nil
 }
-
-func shortSHA(s string) string { return s[:min(12, len(s))] }
 
 // ---------- recall ----------
 

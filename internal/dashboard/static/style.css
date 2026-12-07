@@ -67,6 +67,7 @@ main { padding:16px; max-width:1800px; margin:auto; }
 .summary-stat b { display:block; font-size:19px; }
 .summary-stat span { color:var(--dim); font-size:11px; }
 .log-card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+.log-image { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:8px; margin-bottom:10px; background:#0b0f14; }
 .log-card:hover { border-color:#484f58; }
 .log-card h3 { color:var(--fg); font-size:17px; letter-spacing:0; text-transform:none; margin:9px 0 3px; }
 .log-card p { color:#c9d1d9; line-height:1.6; margin:10px 0; }

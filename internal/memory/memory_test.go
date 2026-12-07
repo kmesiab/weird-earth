@@ -2,6 +2,8 @@ package memory
 
 import (
 	"context"
+	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -93,7 +95,7 @@ func simOf(h []Hit, id int64) float64 {
 func TestDuplicateAnchorSamePano(t *testing.T) {
 	s, e := open(t)
 	a := add(t, s, e, "p1", 35.66, 139.70, "odd sculpture")
-	if err := s.InsertAnchor(a.ID, "odd sculpture", "obs", "sha"); err != nil {
+	if _, err := s.InsertAnchor(AnchorEntry{SceneID: a.ID, Title: "odd sculpture", Observation: "obs", Image: []byte("jpeg")}); err != nil {
 		t.Fatal(err)
 	}
 	b := add(t, s, e, "p1", 35.66, 139.70, "odd sculpture again")
@@ -107,7 +109,8 @@ func TestDuplicateAnchorSamePano(t *testing.T) {
 func TestHistoryIncludesCaptainLogDetails(t *testing.T) {
 	s, e := open(t)
 	sc := add(t, s, e, "p1", 35.66, 139.70, "a tiled alley with tiny doorways")
-	if err := s.InsertAnchor(sc.ID, "The Tiny Doors", "A row of miniature doors hides beneath the stairs.", "abc123 /captains-log/log/entry.md"); err != nil {
+	if _, err := s.InsertAnchor(AnchorEntry{SceneID: sc.ID, Title: "The Tiny Doors", Observation: "A row of miniature doors hides beneath the stairs.",
+		Notes: []string{"come back at night"}, Copyright: "Google", Image: []byte("jpeg bytes")}); err != nil {
 		t.Fatal(err)
 	}
 	h := s.History(10)
@@ -115,8 +118,82 @@ func TestHistoryIncludesCaptainLogDetails(t *testing.T) {
 	if !ok || len(anchors) != 1 {
 		t.Fatalf("anchors = %#v", h["anchors"])
 	}
-	if anchors[0]["observation"] != "A row of miniature doors hides beneath the stairs." || anchors[0]["description"] != sc.Description {
+	if anchors[0]["observation"] != "A row of miniature doors hides beneath the stairs." || anchors[0]["description"] != sc.Description || anchors[0]["id"] == nil {
 		t.Fatalf("captain log details = %#v", anchors[0])
+	}
+	if anchors[0]["has_image"] != true {
+		t.Fatalf("captain log image marker = %#v", anchors[0]["has_image"])
+	}
+	image, err := s.AnchorImage(anchors[0]["id"].(int64))
+	if err != nil || string(image) != "jpeg bytes" {
+		t.Fatalf("anchor image = %q, %v", image, err)
+	}
+	notes, ok := anchors[0]["notes"].([]string)
+	if !ok || len(notes) != 1 || notes[0] != "come back at night" || anchors[0]["copyright"] != "Google" {
+		t.Fatalf("captain log metadata = %#v", anchors[0])
+	}
+}
+
+func TestOpenMigratesLegacyAnchorImageIntoDatabase(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "legacy.db")
+	legacy, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`CREATE TABLE anchors (id INTEGER PRIMARY KEY, scene_id INTEGER NOT NULL, ts TEXT NOT NULL, title TEXT NOT NULL, observation TEXT NOT NULL, log_ref TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	emb := vision.HashEmbedder{D: 128}
+	s, err := Open(dbPath, emb.Name(), emb.Dim())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.StartSession("legacy", "test"); err != nil {
+		t.Fatal(err)
+	}
+	sc := add(t, s, emb, "legacy-pano", 35.66, 139.70, "legacy scene")
+	markdownPath := filepath.Join(dir, "old.md")
+	if err := os.WriteFile(markdownPath, []byte("# Old entry\n\n## Field notes since last entry\n\n- Look up at the lantern.\n- Return after dark.\n\n## What the eyes saw\n\nA lane.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "old.jpg"), []byte("old jpeg bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`UPDATE scenes SET image_path=? WHERE id=?`, filepath.Join(dir, "missing.jpg"), sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO anchors(scene_id,ts,title,observation,log_ref) VALUES (?,?,?,?,?)`, sc.ID, now(), "Old entry", "legacy note", "oldsha "+markdownPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dbPath, emb.Name(), emb.Dim())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logRef sql.NullString
+	if err := s.DB.QueryRow(`SELECT log_ref FROM anchors WHERE id=1`).Scan(&logRef); err != nil || logRef.Valid {
+		t.Fatalf("legacy log ref after import = %v, %v", logRef, err)
+	}
+	image, err := s.AnchorImage(1)
+	if err != nil || string(image) != "old jpeg bytes" {
+		t.Fatalf("backfilled image = %q, %v", image, err)
+	}
+	history := s.History(10)
+	anchors := history["anchors"].([]map[string]any)
+	if len(anchors) != 1 {
+		t.Fatalf("history anchors = %#v", anchors)
+	}
+	notes := anchors[0]["notes"].([]string)
+	if len(notes) != 2 || notes[0] != "Look up at the lantern." || notes[1] != "Return after dark." {
+		t.Fatalf("backfilled field notes = %#v", notes)
 	}
 }
 

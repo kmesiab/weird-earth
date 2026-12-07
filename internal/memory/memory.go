@@ -53,7 +53,9 @@ CREATE INDEX IF NOT EXISTS entities_scene ON entities(scene_id);
 -- semantic memory of what has already been judged weird and logged
 CREATE TABLE IF NOT EXISTS anchors (
   id INTEGER PRIMARY KEY AUTOINCREMENT, scene_id INTEGER NOT NULL REFERENCES scenes(id), ts TEXT NOT NULL,
-  title TEXT NOT NULL, observation TEXT NOT NULL, log_ref TEXT);
+  title TEXT NOT NULL, observation TEXT NOT NULL,
+  log_ref TEXT, -- legacy Git reference for one-time migration; new entries are SQLite-only
+  notes TEXT NOT NULL DEFAULT '[]', copyright TEXT NOT NULL DEFAULT '', image BLOB NOT NULL DEFAULT X'');
 -- persisted short-term window
 CREATE TABLE IF NOT EXISTS working (
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, turn INTEGER NOT NULL, ts TEXT NOT NULL,
@@ -85,6 +87,9 @@ func Open(path, embedModel string, dim int) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
+	if err := ensureAnchorColumns(db); err != nil {
+		return nil, err
+	}
 	var model string
 	switch err := db.QueryRow(`SELECT v FROM meta WHERE k='embed_model'`).Scan(&model); {
 	case err == sql.ErrNoRows:
@@ -100,7 +105,45 @@ func Open(path, embedModel string, dim int) (*Store, error) {
 	  scene_id INTEGER PRIMARY KEY, embedding float[%d] distance_metric=cosine)`, dim)); err != nil {
 		return nil, err
 	}
-	return &Store{DB: db, dim: dim, Window: &Window{Size: 6}}, nil
+	s := &Store{DB: db, dim: dim, Window: &Window{Size: 6}}
+	if _, err := s.backfillLegacyAnchorData(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func ensureAnchorColumns(db *sql.DB) error {
+	cols := map[string]bool{}
+	rows, err := db.Query(`PRAGMA table_info(anchors)`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		cols[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"notes", `ALTER TABLE anchors ADD COLUMN notes TEXT NOT NULL DEFAULT '[]'`},
+		{"copyright", `ALTER TABLE anchors ADD COLUMN copyright TEXT NOT NULL DEFAULT ''`},
+		{"image", `ALTER TABLE anchors ADD COLUMN image BLOB NOT NULL DEFAULT X''`},
+	} {
+		if !cols[col.name] {
+			if _, err := db.Exec(col.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.DB.Close() }
@@ -500,21 +543,134 @@ type Anchor struct {
 	SceneID     int64
 	Title       string
 	Observation string
-	LogRef      string
 	Similarity  float64
 }
 
-func (s *Store) InsertAnchor(sceneID int64, title, obs, logRef string) error {
-	_, err := s.DB.Exec(`INSERT INTO anchors(scene_id,ts,title,observation,log_ref) VALUES (?,?,?,?,?)`, sceneID, now(), title, obs, logRef)
-	return err
+type AnchorEntry struct {
+	SceneID     int64
+	Title       string
+	Observation string
+	Notes       []string
+	Copyright   string
+	Image       []byte
+}
+
+func (s *Store) InsertAnchor(a AnchorEntry) (int64, error) {
+	fieldNotes := a.Notes
+	if fieldNotes == nil {
+		fieldNotes = []string{}
+	}
+	if a.Image == nil {
+		a.Image = []byte{}
+	}
+	notes, err := json.Marshal(fieldNotes)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	r, err := tx.Exec(`INSERT INTO anchors(scene_id,ts,title,observation,notes,copyright,image) VALUES (?,?,?,?,?,?,?)`,
+		a.SceneID, now(), a.Title, a.Observation, string(notes), a.Copyright, a.Image)
+	if err != nil {
+		return 0, err
+	}
+	id, err := r.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+// BackfillLegacyAnchorData moves old anchor notes and frame bytes into SQLite.
+func (s *Store) backfillLegacyAnchorData() (int, error) {
+	rows, err := s.DB.Query(`SELECT a.id,s.image_path,s.note,a.notes,COALESCE(a.log_ref,'') FROM anchors a JOIN scenes s ON s.id=a.scene_id WHERE length(a.image)=0 OR (a.notes='[]' AND s.note<>'')`)
+	if err != nil {
+		return 0, err
+	}
+	type legacyImage struct {
+		id     int64
+		path   string
+		note   string
+		notes  string
+		logRef string
+	}
+	var pending []legacyImage
+	for rows.Next() {
+		var item legacyImage
+		if err := rows.Scan(&item.id, &item.path, &item.note, &item.notes, &item.logRef); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		pending = append(pending, item)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, item := range pending {
+		var img []byte
+		if item.path != "" {
+			img, _ = os.ReadFile(item.path) // missing legacy frames don't make the text entry unavailable
+		}
+		_, markdownPath, _ := strings.Cut(item.logRef, " ")
+		var markdown []byte
+		if markdownPath != "" {
+			markdown, _ = os.ReadFile(markdownPath)
+			if len(img) == 0 {
+				img, _ = os.ReadFile(strings.TrimSuffix(markdownPath, ".md") + ".jpg")
+			}
+		}
+		notes := item.notes
+		if notes == "[]" {
+			legacyNotes := notesFromMarkdown(string(markdown))
+			if len(legacyNotes) == 0 && strings.TrimSpace(item.note) != "" {
+				legacyNotes = strings.Split(strings.TrimSpace(item.note), "\n")
+			}
+			if b, err := json.Marshal(legacyNotes); err == nil {
+				notes = string(b)
+			}
+		}
+		if _, err := s.DB.Exec(`UPDATE anchors SET image=CASE WHEN length(image)=0 THEN ? ELSE image END,
+			notes=CASE WHEN notes='[]' THEN ? ELSE notes END,
+			log_ref=CASE WHEN length(?)>0 THEN NULL ELSE log_ref END WHERE id=?`, img, notes, img, item.id); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
+func notesFromMarkdown(markdown string) []string {
+	_, section, ok := strings.Cut(markdown, "## Field notes since last entry\n\n")
+	if !ok {
+		return nil
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	var notes []string
+	for _, line := range strings.Split(section, "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
+		if line != "" {
+			notes = append(notes, line)
+		}
+	}
+	return notes
+}
+
+func (s *Store) AnchorImage(id int64) ([]byte, error) {
+	var image []byte
+	err := s.DB.QueryRow(`SELECT image FROM anchors WHERE id=?`, id).Scan(&image)
+	return image, err
 }
 
 // DuplicateAnchor returns an existing anchor that is the same oddity as vec: either the same
 // panorama, or an anchored scene with cosine similarity >= threshold.
 func (s *Store) DuplicateAnchor(vec []float32, pano string, sceneID int64, threshold float64) (*Anchor, error) {
 	var a Anchor
-	err := s.DB.QueryRow(`SELECT a.id,a.scene_id,a.title,a.observation,COALESCE(a.log_ref,'') FROM anchors a JOIN scenes s ON s.id=a.scene_id
-	  WHERE s.pano_id=? ORDER BY a.id LIMIT 1`, pano).Scan(&a.ID, &a.SceneID, &a.Title, &a.Observation, &a.LogRef)
+	err := s.DB.QueryRow(`SELECT a.id,a.scene_id,a.title,a.observation FROM anchors a JOIN scenes s ON s.id=a.scene_id
+	  WHERE s.pano_id=? ORDER BY a.id LIMIT 1`, pano).Scan(&a.ID, &a.SceneID, &a.Title, &a.Observation)
 	if err == nil {
 		a.Similarity = 1
 		return &a, nil
@@ -527,8 +683,8 @@ func (s *Store) DuplicateAnchor(vec []float32, pano string, sceneID int64, thres
 		if h.Similarity < threshold {
 			break
 		}
-		err := s.DB.QueryRow(`SELECT id,scene_id,title,observation,COALESCE(log_ref,'') FROM anchors WHERE scene_id=? LIMIT 1`, h.Scene.ID).
-			Scan(&a.ID, &a.SceneID, &a.Title, &a.Observation, &a.LogRef)
+		err := s.DB.QueryRow(`SELECT id,scene_id,title,observation FROM anchors WHERE scene_id=? LIMIT 1`, h.Scene.ID).
+			Scan(&a.ID, &a.SceneID, &a.Title, &a.Observation)
 		if err == nil {
 			a.Similarity = h.Similarity
 			return &a, nil
@@ -640,16 +796,41 @@ func (s *Store) History(limit int) map[string]any {
 		rows.Close()
 	}
 	var anchors []map[string]any
-	if rows, err := s.DB.Query(`SELECT a.title, a.observation, a.ts, COALESCE(a.log_ref,''), s.lat, s.lon, s.region, s.description FROM anchors a JOIN scenes s ON s.id=a.scene_id ORDER BY a.id DESC LIMIT ?`, limit); err == nil {
+	var anchorScenes []int64
+	if rows, err := s.DB.Query(`SELECT a.id, a.scene_id, a.title, a.observation, a.ts, a.notes, a.copyright, length(a.image)>0,
+		s.pano_id, s.lat, s.lon, s.heading, s.pitch, s.fov, s.region, s.description, s.weather, s.objects
+		FROM anchors a JOIN scenes s ON s.id=a.scene_id ORDER BY a.id DESC LIMIT ?`, limit); err == nil {
 		for rows.Next() {
-			var title, observation, ts, ref, region, description string
-			var la, lo float64
-			if rows.Scan(&title, &observation, &ts, &ref, &la, &lo, &region, &description) == nil {
-				sha, url, _ := strings.Cut(ref, " ")
-				anchors = append(anchors, map[string]any{"title": title, "observation": observation, "description": description, "region": region, "ts": ts, "sha": sha, "url": url, "lat": la, "lng": lo})
+			var id, sceneID int64
+			var title, observation, ts, notesJSON, copyright, pano, region, description, weather, objectsJSON string
+			var hasImage bool
+			var la, lo, heading, pitch, fov float64
+			if rows.Scan(&id, &sceneID, &title, &observation, &ts, &notesJSON, &copyright, &hasImage, &pano, &la, &lo, &heading, &pitch, &fov, &region, &description, &weather, &objectsJSON) == nil {
+				var notes []string
+				var objects []string
+				_ = json.Unmarshal([]byte(notesJSON), &notes)
+				_ = json.Unmarshal([]byte(objectsJSON), &objects)
+				anchors = append(anchors, map[string]any{"id": id, "title": title, "observation": observation, "description": description,
+					"region": region, "ts": ts, "notes": notes, "copyright": copyright, "pano": pano,
+					"has_image": hasImage, "lat": la, "lng": lo, "heading": heading, "pitch": pitch, "fov": fov, "weather": weather,
+					"objects": objects})
+				anchorScenes = append(anchorScenes, sceneID)
 			}
 		}
 		rows.Close()
+	}
+	for i, sceneID := range anchorScenes {
+		var entities []map[string]string
+		if entityRows, err := s.DB.Query(`SELECT entity,type FROM entities WHERE scene_id=? ORDER BY id`, sceneID); err == nil {
+			for entityRows.Next() {
+				var entity, typ string
+				if entityRows.Scan(&entity, &typ) == nil {
+					entities = append(entities, map[string]string{"entity": entity, "type": typ})
+				}
+			}
+			entityRows.Close()
+		}
+		anchors[i]["entities"] = entities
 	}
 	var notes []map[string]any
 	if rows, err := s.DB.Query(`SELECT note, ts, lat, lon, heading FROM scenes WHERE note<>'' ORDER BY id DESC LIMIT ?`, limit); err == nil {
