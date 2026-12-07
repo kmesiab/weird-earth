@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +25,13 @@ type fixedVision struct{}
 func (fixedVision) Name() string { return "fixed" }
 func (fixedVision) Perceive(context.Context, []byte) (vision.Perception, error) {
 	return vision.ParseRaw(`{"description":"busy street with a large screen","proper_nouns":[{"entity":"MODI","type":"business"}],"objects":["screen","tree"]}`)
+}
+
+type failingVision struct{}
+
+func (failingVision) Name() string { return "failing-vision" }
+func (failingVision) Perceive(context.Context, []byte) (vision.Perception, error) {
+	return vision.Perception{}, errors.New("402 insufficient credits")
 }
 
 type quietCtx struct{}
@@ -182,5 +190,43 @@ func TestLLMDriverPublishesOnlyPublicFieldNotes(t *testing.T) {
 	}
 	if fieldNote != "I notice an unusual doorway and want to inspect it." {
 		t.Fatalf("public field note = %q", fieldNote)
+	}
+}
+
+func TestLLMDriverStopsAndReportsVisionFailure(t *testing.T) {
+	h := newHarness(t)
+	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
+	h.Vis = failingVision{}
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"take_picture\",\"arguments\":\"{}\"}}]}}]}\n\n" +
+			"data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	client := llm.NewOpenRouter("test")
+	client.BaseURL, client.HTTP = server.URL, server.Client()
+	err := (LLMDriver{C: client, Model: "fixture-model", MaxTurns: 5}).Run(context.Background(), h, "")
+	if !errors.Is(err, errUnableToSee) || !strings.Contains(err.Error(), "402 insufficient credits") {
+		t.Fatalf("driver error = %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("driver made %d model requests after vision failed; want 1", calls)
+	}
+	past, _, cancel := h.Bus.Subscribe()
+	defer cancel()
+	var reported bool
+	for _, event := range past {
+		if event.Kind != events.KindTool {
+			continue
+		}
+		data := event.Data.(map[string]any)
+		if result, _ := data["result"].(string); strings.Contains(result, "ERROR: unable to see current scene: vision: 402 insufficient credits") {
+			reported = true
+		}
+	}
+	if !reported {
+		t.Fatal("vision failure wasn't reported in the dashboard tool event")
 	}
 }

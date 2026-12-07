@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,7 +40,10 @@ type Harness struct {
 	Anchors     int
 	Window      []string // short-term memory: last raw observations
 	WindowSize  int
+	fatalErr    error
 }
+
+var errUnableToSee = errors.New("unable to see current scene")
 
 // Init registers the tool set. Call once after filling the dependencies.
 func (h *Harness) Init() {
@@ -61,7 +65,7 @@ func (h *Harness) logf(f string, a ...any) {
 	}
 }
 
-// Step executes one verb. Tool errors become observations so the model can adapt.
+// Step executes one verb. Recoverable tool errors become observations; image and vision failures are fatal.
 func (h *Harness) Step(ctx context.Context, verb string, args map[string]string) Observation {
 	h.turn++
 	t, ok := h.byName[verb]
@@ -78,6 +82,9 @@ func (h *Harness) Step(ctx context.Context, verb string, args map[string]string)
 	}
 	if err != nil {
 		obs.Text = "ERROR: " + err.Error()
+		if errors.Is(err, errUnableToSee) {
+			h.fatalErr = err
+		}
 	}
 	h.Mem.RecordWorking(h.turn, verb, argString(args), firstLine(obs.Text))
 	h.Window = append(h.Window, fmt.Sprintf("t%d %s(%s) -> %s", h.turn, verb, argString(args), clip(obs.Text, 400)))
@@ -116,7 +123,7 @@ func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []by
 	var n sceneNotes
 	img, err := h.SV.Image(ctx, cam.Pano, cam.Heading, cam.Pitch, cam.FOV)
 	if err != nil {
-		return nil, nil, n, err
+		return nil, nil, n, fmt.Errorf("%w: Street View image request: %w", errUnableToSee, err)
 	}
 	h.Bus.Publish(events.KindFrame, map[string]any{"image": base64.StdEncoding.EncodeToString(img), "camera": *cam, "turn": h.turn})
 	path := filepath.Join(h.Cfg.FrameDir, fmt.Sprintf("s%03d-t%03d-%s-h%03.0f.jpg", h.Mem.Session(), h.turn, safe(cam.Pano), cam.Heading))
@@ -129,7 +136,7 @@ func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []by
 	t0 := time.Now()
 	p, err := h.Vis.Perceive(ctx, img)
 	if err != nil {
-		return nil, nil, n, fmt.Errorf("vision: %w", err)
+		return nil, nil, n, fmt.Errorf("%w: vision: %w", errUnableToSee, err)
 	}
 	h.logf("    vision %s %.1fs: %d proper nouns, %d objects", h.Vis.Name(), time.Since(t0).Seconds(), len(p.ProperNouns), len(p.Objects))
 	sc := &memory.Scene{Turn: h.turn, PanoID: cam.Pano, Lat: cam.Lat, Lon: cam.Lng, Heading: cam.Heading, Pitch: cam.Pitch, FOV: cam.FOV,

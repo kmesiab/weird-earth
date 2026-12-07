@@ -83,6 +83,9 @@ func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
 		}
 		h.logf("t%02d %s %v  | %s", h.turn+1, tc.Function.Name, args, clip(strings.TrimSpace(thought), 120))
 		obs := h.Step(ctx, tc.Function.Name, args)
+		if h.fatalErr != nil {
+			return h.fatalErr
+		}
 		msgs = append(msgs, m, llm.Message{Role: "tool", ToolCallID: tc.ID, Content: obs.Text})
 		if obs.Image != nil {
 			msgs = append(msgs, llm.Message{Role: "user", Content: []llm.Part{{Type: "text", Text: "Your picture:"}, llm.JPEGPart(obs.Image)}})
@@ -128,6 +131,9 @@ func (d ScriptedDriver) Run(ctx context.Context, h *Harness, _ string) error {
 		obs := h.Step(ctx, s.Verb, s.Args)
 		if d.Report != nil {
 			d.Report(s, obs)
+		}
+		if h.fatalErr != nil {
+			return h.fatalErr
 		}
 		if err := ctx.Err(); err != nil {
 			return err
