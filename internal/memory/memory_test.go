@@ -104,6 +104,22 @@ func TestDuplicateAnchorSamePano(t *testing.T) {
 	}
 }
 
+func TestHistoryIncludesCaptainLogDetails(t *testing.T) {
+	s, e := open(t)
+	sc := add(t, s, e, "p1", 35.66, 139.70, "a tiled alley with tiny doorways")
+	if err := s.InsertAnchor(sc.ID, "The Tiny Doors", "A row of miniature doors hides beneath the stairs.", "abc123 /captains-log/log/entry.md"); err != nil {
+		t.Fatal(err)
+	}
+	h := s.History(10)
+	anchors, ok := h["anchors"].([]map[string]any)
+	if !ok || len(anchors) != 1 {
+		t.Fatalf("anchors = %#v", h["anchors"])
+	}
+	if anchors[0]["observation"] != "A row of miniature doors hides beneath the stairs." || anchors[0]["description"] != sc.Description {
+		t.Fatalf("captain log details = %#v", anchors[0])
+	}
+}
+
 func TestOpenRejectsOtherModel(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "m.db")
 	s, err := Open(p, "a", 8)

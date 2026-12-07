@@ -12,48 +12,73 @@
   <h1>weird-earth <span class="dim">· captain's console</span></h1>
   <div id="status" class="pill off">connecting…</div>
   <div id="session" class="mono dim small">turn 0 · 0.0s</div>
+  <nav class="tabs" aria-label="views">
+    <button class="tab active" data-tab="live">Live</button>
+    <button class="tab" data-tab="journey">Journey</button>
+    <button class="tab" data-tab="log">Summary</button>
+  </nav>
 </header>
 <main>
-  <section class="panel" id="p-view">
-    <h2>Live view</h2>
-    <div class="viewwrap"><img id="frame" alt="current Street View frame"><div id="frame-empty" class="dim">waiting for first picture…</div></div>
-    <div id="frame-meta" class="mono dim small"></div>
-    <div id="pose" class="mono dim small"></div>
-    <div class="view-actions" style="margin-top:6px; display:flex; gap:6px;">
-      <button id="btn-copy-pose" class="iconbtn" title="Copy pose">⧉</button>
-      <button id="btn-copy-frame" class="iconbtn" title="Copy frame (base64)">🖼️</button>
+  <section class="view" id="v-live">
+    <div class="live-grid">
+      <section class="panel" id="p-view">
+        <h2>Live view</h2>
+        <div class="viewwrap"><img id="frame" alt="current Street View frame"><div id="frame-empty" class="dim">waiting for first picture…</div></div>
+        <div id="frame-meta" class="mono dim small"></div>
+        <div id="pose" class="mono small"></div>
+        <div class="view-actions">
+          <button id="btn-copy-pose" class="iconbtn" title="Copy pose">⧉ pose</button>
+          <button id="btn-copy-frame" class="iconbtn" title="Copy frame (base64)">🖼️ frame</button>
+          <button id="btn-return-live" class="iconbtn" title="Return to live view" style="display:none">↻ live</button>
+        </div>
+      </section>
+      <section class="panel" id="p-thought">
+        <h2>What it's thinking</h2>
+        <div id="thought-live" class="thought live"></div>
+        <h3>Latest scene <span class="dim small">(Gemini structured pass)</span></h3>
+        <div id="scenes"></div>
+      </section>
+      <section class="panel" id="p-map">
+        <h2>Map</h2>
+        <div id="map"></div>
+      </section>
+    </div>
+    <div class="live-bottom">
+      <section class="panel" id="p-tool">
+        <h2>Last tool call</h2>
+        <div id="tool" class="mono small"></div>
+      </section>
+      <section class="panel" id="p-mem">
+        <h2>Memory</h2>
+        <div id="stats" class="stats"></div>
+        <h3>Recent recall</h3>
+        <div id="recalls"></div>
+      </section>
     </div>
   </section>
-  <section class="panel" id="p-thought">
-    <h2>Agent thought <span class="dim small">(click a past thought to re-sync the view)</span></h2>
-    <div id="thought-live" class="thought live"></div>
-    <div class="timeline-controls" style="margin:8px 0 4px; display:flex; gap:6px; align-items:center;">
-      <input id="timeline-search" type="search" placeholder="Search thoughts…" class="small-input">
-      <button id="btn-return-live" class="iconbtn" title="Return to live view">↻</button>
+
+  <section class="view hidden" id="v-journey">
+    <div class="pane-head">
+      <div>
+        <h2>Journey</h2>
+        <p class="dim small">Every step of the expedition in order — thoughts, moves, notes and anchors. Click a thought to see its frame on the Live tab.</p>
+      </div>
+      <input id="timeline-search" type="search" placeholder="Search the journey…" class="small-input">
     </div>
-    <div id="thought-timeline" class="timeline" aria-label="thought history"></div>
-    <h3>Last tool call</h3>
-    <div id="tool" class="mono small"></div>
+    <div id="thought-timeline" class="timeline full" aria-label="journey history"></div>
   </section>
-  <section class="panel" id="p-map">
-    <h2>Map</h2>
-    <div id="map"></div>
-  </section>
-  <section class="panel" id="p-scene">
-    <h2>Scene output <span class="dim small">(Gemini structured pass)</span></h2>
-    <div id="scenes"></div>
-  </section>
-  <section class="panel" id="p-notes">
-    <h2>Notes feed</h2>
-    <ul id="notes" class="feed"></ul>
-    <h3>Captain's log</h3>
-    <ul id="anchors" class="feed"></ul>
-  </section>
-  <section class="panel" id="p-mem">
-    <h2>Memory</h2>
-    <div id="stats" class="stats"></div>
-    <h3>Recent recall</h3>
-    <div id="recalls"></div>
+
+  <section class="view hidden" id="v-log">
+    <div class="pane-head">
+      <div>
+        <h2>Summary · Captain's log</h2>
+        <p class="dim small">A field guide to the discoveries worth keeping, newest first.</p>
+      </div>
+      <input id="log-search" type="search" placeholder="Search the log…" class="small-input">
+    </div>
+    <div id="log-summary" class="log-summary"></div>
+    <div id="log-list" class="log-list"></div>
+    <div id="log-empty" class="dim">No anchors logged yet.</div>
   </section>
 </main>
 <script type="module" src="app.js"></script>

@@ -64,9 +64,9 @@ Each anchor becomes `log/YYYY/MM/<utc-stamp>-<slug>.md` + `.jpg`: position, head
 
 ## Dashboard
 
-`http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Panels: live view · agent thought (streamed tokens/reasoning) · map · Gemini scene output · notes + captain's log · memory stats + recent recalls.
+`http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Tabs: Live (current frame, thought, map, latest scene, memory) · Journey (searchable thoughts, actions, visits, notes, and anchors) · Summary (searchable captain's-log entries).
 
-The **Agent thought** panel streams the model's live reasoning and keeps a scrollable timeline of every finished thought (oldest at top, newest at bottom). Click any thought to re-sync the live view and map to the frame and pose the agent was seeing at that moment. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each thought so you can read it before the agent moves on.
+The **Live** tab streams the current thought and frame. **Journey** is a searchable timeline of thoughts, moves, notes, tool calls, and log entries; selecting a thought returns to its frame and map location. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each thought so you can read it before the agent moves on.
 
 Live view is the current Street View frame and the pose line under it: pano id, heading, pitch, fov, and the photo credit.
 

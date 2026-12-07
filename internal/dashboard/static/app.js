@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const t = (ts) => new Date(ts).toLocaleTimeString();
+const td = (ts) => new Date(ts).toLocaleString();
 
 // ---- session state ----
 let sessionStart = Date.now();
@@ -18,13 +19,14 @@ const crumbs = [];
 const historyPts = [];
 let position = null;
 
-// ---- thought timeline ----
+// ---- journey + log ----
 const framesByTurn = {};   // turn -> base64 jpeg
 const thoughts = [];       // {turn, text, ts, camera, sceneId}
+const journey = [];        // {type: thought|visit|note|anchor, ts, ...} chronological
+const logs = [];           // anchor entries for the Captain's log tab, newest first
 let selectedTurn = null;
 let liveText = "";
 let building = false;
-let filteredTurns = [];    // subset of turns matching search
 
 function sessionElapsed() {
   return ((Date.now() - sessionStart) / 1000).toFixed(1);
@@ -38,35 +40,86 @@ function scrollAtBottom() {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 24;
 }
 
-function thoughtMatchesSearch(e, q) {
+// ---- tabs ----
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "v-" + name));
+  if (name === "journey") {
+    const el = $("thought-timeline");
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+function journeyMatches(e, q) {
   if (!q) return true;
   const needle = q.toLowerCase();
-  return e.text.toLowerCase().includes(needle)
-    || `t${e.turn}`.includes(needle)
+  return (e.text || "").toLowerCase().includes(needle)
+    || (e.title || "").toLowerCase().includes(needle)
+    || (e.note || "").toLowerCase().includes(needle)
+    || (`t${e.turn ?? ""}`).includes(needle)
+    || e.type.includes(needle)
     || (e.camera && `${e.camera.Heading.toFixed(0)}`.includes(needle));
 }
 
-function renderTimeline() {
+function journeyEntryHTML(e) {
+  const ts = e.ts ? `<span class="ts dim">${t(e.ts)}</span>` : "";
+  if (e.type === "thought") {
+    const pose = e.camera ? `${e.camera.Heading.toFixed(0)}° hdg` : "";
+    const sceneTag = e.sceneId != null ? ` · scene #${e.sceneId}` : "";
+    return `<div class="entry-meta"><span class="turn">t${e.turn}</span>${ts}<span class="pose dim">${pose}${sceneTag}</span></div><div class="entry-text">${esc(e.text)}</div>`;
+  }
+  if (e.type === "visit") {
+    return `<div class="entry-meta"><span class="type visit">move${e.jump ? " (jump)" : ""}</span>${ts}<span class="pose dim">${esc(e.pano || "")} · ${e.lat.toFixed(5)}, ${e.lng.toFixed(5)}</span></div>`;
+  }
+  if (e.type === "note") {
+    return `<div class="entry-meta"><span class="type note">note</span>${ts}<span class="pose dim">hdg ${e.heading.toFixed(0)}°</span></div><div class="entry-text">${esc(e.note)}</div>`;
+  }
+  if (e.type === "tool") {
+    const args = Object.entries(e.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+    return `<div class="entry-meta"><span class="type tool">${esc(e.verb)}</span>${ts}<span class="pose dim">turn ${e.turn}</span></div><div class="entry-text">${esc(args)}${e.result ? `<br>${esc(e.result)}` : ""}</div>`;
+  }
+  const link = e.url && e.url.startsWith("http") ? `<a href="${esc(e.url)}" target="_blank">⚓ ${esc((e.sha || "").slice(0, 12))}</a>` : `<span class="mono">⚓ ${esc((e.sha || "").slice(0, 12))}</span>`;
+  return `<div class="entry-meta"><span class="type anchor">anchor</span>${ts}<span class="pose dim">${link}</span></div><div class="entry-text"><b>${esc(e.title)}</b></div>`;
+}
+
+function renderJourney() {
   const el = $("thought-timeline");
   el.replaceChildren();
   const q = $("timeline-search").value;
-  const visible = thoughts.filter((e) => thoughtMatchesSearch(e, q));
+  const visible = journey.filter((e) => journeyMatches(e, q)).sort((a, b) => new Date(a.ts || 0) - new Date(b.ts || 0));
   for (const e of visible) {
     const div = document.createElement("div");
-    div.className = "thought-entry" + (selectedTurn === e.turn ? " active" : "");
-    div.dataset.turn = e.turn;
-    const ts = e.ts ? t(e.ts) : "";
-    const pose = e.camera ? `${e.camera.Heading.toFixed(0)}° hdg` : "";
-    const sceneTag = e.sceneId != null ? ` · scene #${e.sceneId}` : "";
-    div.innerHTML = `<div class="entry-meta"><span class="turn">t${e.turn}</span><span class="ts dim">${ts}</span><span class="pose dim">${pose}${sceneTag}</span></div><div class="entry-text">${esc(e.text)}</div>`;
-    div.onclick = () => showTurn(e.turn);
+    div.className = "thought-entry" + (e.type === "thought" ? " clickable" : "") + (selectedTurn === e.turn && e.type === "thought" ? " active" : "");
+    if (e.type === "thought") div.dataset.turn = e.turn;
+    div.innerHTML = journeyEntryHTML(e);
+    if (e.type === "thought") div.onclick = () => { switchTab("live"); showTurn(e.turn); };
     el.appendChild(div);
   }
-  if (scrollAtBottom() && liveMode) el.scrollTop = el.scrollHeight;
+  if (scrollAtBottom()) el.scrollTop = el.scrollHeight;
 }
 
-function filterTimeline() {
-  renderTimeline();
+function renderLog() {
+  const q = $("log-search").value.toLowerCase();
+  const visible = logs.filter((d) => !q
+    || (d.title || "").toLowerCase().includes(q)
+    || (d.observation || "").toLowerCase().includes(q)
+    || (d.description || "").toLowerCase().includes(q)
+    || (d.region || "").toLowerCase().includes(q));
+  const places = new Set(logs.map((d) => d.region).filter(Boolean));
+  $("log-summary").innerHTML = `<div class="summary-stat"><b>${logs.length}</b><span>entries loaded</span></div><div class="summary-stat"><b>${places.size}</b><span>regions represented</span></div>`;
+  $("log-list").innerHTML = visible.map((d) => {
+    const link = d.url && d.url.startsWith("http") ? `<a href="${esc(d.url)}" target="_blank">${esc((d.sha || "").slice(0, 12))}</a>` : `<span class="mono">${esc((d.sha || "").slice(0, 12))}</span>`;
+    return `<article class="log-card">
+      <div class="log-meta">${td(d.ts)} · ${link}</div>
+      <h3>${esc(d.title)}</h3>
+      ${d.region ? `<div class="log-region dim small">${esc(d.region)}</div>` : ""}
+      ${d.observation ? `<p>${esc(d.observation)}</p>` : ""}
+      ${d.description ? `<details><summary>Scene description</summary><p class="dim">${esc(d.description)}</p></details>` : ""}
+      <div class="log-coords mono dim small">${d.lat != null ? `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}` : ""}</div>
+    </article>`;
+  }).join("");
+  $("log-empty").style.display = visible.length ? "none" : "block";
+  $("log-empty").textContent = logs.length ? "Nothing matches that search." : "No anchors logged yet.";
 }
 
 function loadFrame(turn) {
@@ -112,6 +165,7 @@ function showTurn(turn) {
     const c = entry.camera;
     $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (t${turn})`;
     $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
+    if (map) map.flyTo({ center: [c.Lng, c.Lat], zoom: Math.max(map.getZoom(), 15), duration: 500 });
   }
   selectedTurn = turn;
   $("btn-return-live").style.display = "inline-block";
@@ -119,16 +173,6 @@ function showTurn(turn) {
     const active = parseInt(el.dataset.turn, 10) === turn;
     el.classList.toggle("active", active);
     if (active) el.scrollIntoView({ behavior: "smooth", block: "center" });
-  });
-}
-
-function copyPose(c) {
-  const text = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
-  navigator.clipboard.writeText(text).then(() => {
-    const btn = $("btn-copy-pose");
-    const old = btn.textContent;
-    btn.textContent = "✓";
-    setTimeout(() => { btn.textContent = old; }, 1200);
   });
 }
 
@@ -261,7 +305,7 @@ const H = {
       document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => el.classList.remove("active"));
     }
   },
-  thought(d) {
+  thought(d, ts) {
     const live = $("thought-live");
     if (d.start) { liveText = ""; building = true; live.textContent = ""; }
     if (d.delta) { liveText += d.delta; live.textContent = liveText; }
@@ -269,12 +313,13 @@ const H = {
     if (d.final) {
       building = false;
       const text = d.text || liveText || "(no visible reasoning)";
-      const entry = { turn: d.turn, text, ts: d.ts, camera: d.camera, sceneId: d.scene };
+      const entry = { turn: d.turn, text, ts: d.ts || ts, camera: d.camera, sceneId: d.scene };
       thoughts.push(entry);
+      journey.push({ type: "thought", ...entry });
       currentTurn = d.turn;
       updateSessionBadge();
       live.textContent = text;
-      renderTimeline();
+      renderJourney();
       if (liveMode && selectedTurn === null) {
         const c = d.camera;
         $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (live)`;
@@ -282,19 +327,27 @@ const H = {
       }
     }
   },
-  tool(d) {
+  tool(d, ts) {
     const args = Object.entries(d.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
     $("tool").innerHTML = `<span class="verb">t${d.turn} ${esc(d.verb)}</span>(${esc(args)})\n${esc(d.result)}`;
+    journey.push({ type: "tool", ts, turn: d.turn, verb: d.verb, args: d.args, result: d.result });
+    renderJourney();
   },
-  visit(d) { visit(d.lat, d.lng, d.jump); },
+  visit(d, ts) {
+    visit(d.lat, d.lng, d.jump);
+    journey.push({ type: "visit", ts: d.ts || ts || Date.now(), pano: d.pano, lat: d.lat, lng: d.lng, jump: d.jump });
+    renderJourney();
+  },
   history(d) {
     const before = historyPts.length;
     for (const v of d.visits || []) historyPts.push(point(v.lng, v.lat));
     if (historyPts.length !== before) historyDirty = true;
     syncMap();
-    for (const a of d.anchors || []) H.anchor(a, a.ts);
-    for (const n of d.notes || []) H.note(n, n.ts);
-    renderTimeline();
+    for (const v of [...(d.visits || [])].reverse()) journey.push({ type: "visit", ts: v.ts, pano: v.pano, lat: v.lat, lng: v.lng, jump: false });
+    for (const a of [...(d.anchors || [])].reverse()) H.anchor(a, a.ts);
+    for (const n of [...(d.notes || [])].reverse()) H.note(n, n.ts);
+    renderJourney();
+    renderLog();
   },
   scene(d) {
     const s = d.structured || {};
@@ -306,21 +359,21 @@ const H = {
       <div>${esc(s.description)}</div>${d.note ? `<div class="noted small">note: ${esc(d.note)}</div>` : ""}
       <div class="chips">${flags}${nouns}${objs}</div>`;
     $("scenes").prepend(div);
+    while ($("scenes").children.length > 6) $("scenes").lastChild.remove();
     // link this scene to the most recent thought at the same turn
     const idx = thoughts.findIndex((e) => e.turn === d.turn && e.sceneId == null);
     if (idx >= 0) thoughts[idx].sceneId = d.id;
   },
   note(d, ts) {
-    const li = document.createElement("li");
-    li.innerHTML = `<div class="ts">${t(ts)} · ${d.lat.toFixed(5)}, ${d.lng.toFixed(5)} · hdg ${d.heading.toFixed(0)}°</div>${esc(d.note)}`;
-    $("notes").prepend(li);
+    journey.push({ type: "note", ts, note: d.note, lat: d.lat, lng: d.lng, heading: d.heading });
+    renderJourney();
   },
   anchor(d, ts) {
     anchorMarker(d);
-    const li = document.createElement("li");
-    const link = d.url && d.url.startsWith("http") ? `<a href="${esc(d.url)}" target="_blank">${esc(d.sha.slice(0, 12))}</a>` : `<span class="mono">${esc((d.sha || "").slice(0, 12))}</span>`;
-    li.innerHTML = `<div class="ts">${t(ts)} · ⚓ ${link}</div><b>${esc(d.title)}</b>`;
-    $("anchors").prepend(li);
+    journey.push({ type: "anchor", ts, title: d.title, sha: d.sha, url: d.url });
+    renderJourney();
+    logs.unshift({ ...d, ts });
+    renderLog();
   },
   stats(d) {
     const order = ["embeddings", "scenes", "entities", "visits", "anchors", "noted_scenes"];
@@ -344,7 +397,6 @@ for (const kind of Object.keys(H)) {
 }
 
 // ---- UI wiring ----
-$("btn-return-live").style.display = "none";
 $("btn-return-live").onclick = returnToLive;
 $("btn-copy-pose").onclick = () => {
   const poseText = $("pose").textContent;
@@ -358,27 +410,25 @@ $("btn-copy-frame").onclick = () => {
   if (turn == null) return;
   copyFrame(turn);
 };
-$("timeline-search").oninput = filterTimeline;
+$("timeline-search").oninput = renderJourney;
+$("log-search").oninput = renderLog;
+document.querySelectorAll(".tab").forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
 
-// keyboard navigation: arrow keys move through timeline entries
+// keyboard navigation: arrow keys move through journey entries, Escape returns to live
 document.addEventListener("keydown", (ev) => {
   if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
-  if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
+  if (ev.key === "ArrowRight" || ev.key === "ArrowDown" || ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
     ev.preventDefault();
-    const entries = document.querySelectorAll("#thought-timeline .thought-entry");
+    switchTab("journey");
+    const entries = document.querySelectorAll("#thought-timeline .thought-entry.clickable");
     if (!entries.length) return;
-    let idx = selectedTurn === null ? -1 : entries.findIndex((el) => parseInt(el.dataset.turn, 10) === selectedTurn);
-    idx = (idx + 1) % entries.length;
-    showTurn(parseInt(entries[idx].dataset.turn, 10));
-  } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
-    ev.preventDefault();
-    const entries = document.querySelectorAll("#thought-timeline .thought-entry");
-    if (!entries.length) return;
-    let idx = selectedTurn === null ? entries.length : entries.findIndex((el) => parseInt(el.dataset.turn, 10) === selectedTurn);
-    idx = (idx - 1 + entries.length) % entries.length;
+    const fwd = ev.key === "ArrowRight" || ev.key === "ArrowDown";
+    let idx = selectedTurn === null ? (fwd ? -1 : entries.length) : entries.findIndex((el) => parseInt(el.dataset.turn, 10) === selectedTurn);
+    idx = (idx + (fwd ? 1 : -1) + entries.length) % entries.length;
     showTurn(parseInt(entries[idx].dataset.turn, 10));
   } else if (ev.key === "Escape") {
     returnToLive();
+    switchTab("live");
   }
 });
 

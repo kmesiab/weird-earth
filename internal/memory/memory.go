@@ -629,23 +629,24 @@ func (s *Store) Stats() map[string]int {
 func (s *Store) History(limit int) map[string]any {
 	out := map[string]any{}
 	var visits []map[string]any
-	if rows, err := s.DB.Query(`SELECT lat, lon FROM visits WHERE session_id<>? ORDER BY id DESC LIMIT ?`, s.SessionID, limit); err == nil {
+	if rows, err := s.DB.Query(`SELECT pano_id, lat, lon, ts FROM visits WHERE session_id<>? ORDER BY id DESC LIMIT ?`, s.SessionID, limit); err == nil {
 		for rows.Next() {
+			var pano, ts string
 			var la, lo float64
-			if rows.Scan(&la, &lo) == nil {
-				visits = append(visits, map[string]any{"lat": la, "lng": lo})
+			if rows.Scan(&pano, &la, &lo, &ts) == nil {
+				visits = append(visits, map[string]any{"pano": pano, "lat": la, "lng": lo, "ts": ts})
 			}
 		}
 		rows.Close()
 	}
 	var anchors []map[string]any
-	if rows, err := s.DB.Query(`SELECT a.title, a.ts, COALESCE(a.log_ref,''), s.lat, s.lon FROM anchors a JOIN scenes s ON s.id=a.scene_id ORDER BY a.id DESC LIMIT ?`, limit); err == nil {
+	if rows, err := s.DB.Query(`SELECT a.title, a.observation, a.ts, COALESCE(a.log_ref,''), s.lat, s.lon, s.region, s.description FROM anchors a JOIN scenes s ON s.id=a.scene_id ORDER BY a.id DESC LIMIT ?`, limit); err == nil {
 		for rows.Next() {
-			var title, ts, ref string
+			var title, observation, ts, ref, region, description string
 			var la, lo float64
-			if rows.Scan(&title, &ts, &ref, &la, &lo) == nil {
+			if rows.Scan(&title, &observation, &ts, &ref, &la, &lo, &region, &description) == nil {
 				sha, url, _ := strings.Cut(ref, " ")
-				anchors = append(anchors, map[string]any{"title": title, "ts": ts, "sha": sha, "url": url, "lat": la, "lng": lo})
+				anchors = append(anchors, map[string]any{"title": title, "observation": observation, "description": description, "region": region, "ts": ts, "sha": sha, "url": url, "lat": la, "lng": lo})
 			}
 		}
 		rows.Close()
