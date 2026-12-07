@@ -120,7 +120,7 @@ func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []by
 	if err != nil {
 		return nil, nil, n, err
 	}
-	h.Bus.Publish(events.KindFrame, map[string]any{"image": base64.StdEncoding.EncodeToString(img), "camera": *cam})
+	h.Bus.Publish(events.KindFrame, map[string]any{"image": base64.StdEncoding.EncodeToString(img), "camera": *cam, "turn": h.turn})
 	path := filepath.Join(h.Cfg.FrameDir, fmt.Sprintf("s%03d-t%03d-%s-h%03.0f.jpg", h.Mem.Session(), h.turn, safe(cam.Pano), cam.Heading))
 	if err := os.MkdirAll(h.Cfg.FrameDir, 0o755); err != nil {
 		return nil, nil, n, err

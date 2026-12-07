@@ -16,6 +16,51 @@ const crumbs = [];
 const historyPts = [];
 let position = null;
 
+// ---- thought timeline ----
+const framesByTurn = new Map();   // turn -> base64 jpeg
+const thoughts = [];              // {turn, text, ts, camera}
+let selectedTurn = null;
+let liveText = "";
+let building = false;
+
+function renderTimeline() {
+  const el = $("thought-timeline");
+  el.replaceChildren();
+  // newest first
+  for (let i = thoughts.length - 1; i >= 0; i--) {
+    const e = thoughts[i];
+    const div = document.createElement("div");
+    div.className = "thought-entry" + (selectedTurn === e.turn ? " active" : "");
+    div.dataset.turn = e.turn;
+    const ts = e.ts ? t(e.ts) : "";
+    const pose = e.camera ? `${e.camera.Heading.toFixed(0)}° hdg` : "";
+    div.innerHTML = `<div class="entry-meta"><span class="turn">t${e.turn}</span><span class="ts dim">${ts}</span><span class="pose dim">${pose}</span></div><div class="entry-text">${esc(e.text)}</div>`;
+    div.onclick = () => showTurn(e.turn);
+    el.appendChild(div);
+  }
+  el.scrollTop = el.scrollHeight;
+}
+
+function showTurn(turn) {
+  const img = $("frame");
+  const data = framesByTurn.get(turn);
+  if (data) {
+    img.src = "data:image/jpeg;base64," + data;
+    img.style.display = "block";
+    $("frame-empty").style.display = "none";
+  }
+  const entry = thoughts.find((e) => e.turn === turn);
+  if (entry && entry.camera) {
+    const c = entry.camera;
+    $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (t${turn})`;
+    $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
+  }
+  selectedTurn = turn;
+  document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => {
+    el.classList.toggle("active", parseInt(el.dataset.turn, 10) === turn);
+  });
+}
+
 const fc = (features) => ({ type: "FeatureCollection", features });
 const point = (lng, lat) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [lng, lat] } });
 function pathData() {
@@ -118,16 +163,26 @@ function anchorMarker(d) {
 const H = {
   camera(d) { $("pose").textContent = `${d.Pano} · ${d.Lat.toFixed(5)}, ${d.Lng.toFixed(5)} · hdg ${d.Heading.toFixed(0)}° · pitch ${d.Pitch.toFixed(0)}° · fov ${d.FOV.toFixed(0)}°`; },
   frame(d) {
+    framesByTurn.set(d.turn, d.image);
     const img = $("frame"); img.src = "data:image/jpeg;base64," + d.image; img.style.display = "block"; $("frame-empty").style.display = "none";
     const c = d.camera; $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""}`;
     H.camera(c);
+    selectedTurn = null;
+    document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => el.classList.remove("active"));
   },
   thought(d) {
-    const el = $("thought");
-    if (d.start) { el.textContent = ""; }
-    if (d.delta) { el.textContent += d.delta; }
-    if (d.reasoning) { el.textContent += d.reasoning; }
-    if (d.final) { el.textContent = d.text || el.textContent || "(no visible reasoning)"; }
+    const live = $("thought-live");
+    if (d.start) { liveText = ""; building = true; live.textContent = ""; }
+    if (d.delta) { liveText += d.delta; live.textContent = liveText; }
+    if (d.reasoning) { liveText += d.reasoning; live.textContent = liveText; }
+    if (d.final) {
+      building = false;
+      const text = d.text || liveText || "(no visible reasoning)";
+      thoughts.push({ turn: d.turn, text, ts: d.ts, camera: d.camera });
+      live.textContent = text;
+      renderTimeline();
+      if (selectedTurn === null) showTurn(d.turn);
+    }
   },
   tool(d) {
     const args = Object.entries(d.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");

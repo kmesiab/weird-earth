@@ -30,6 +30,10 @@ Set these in `.env`:
 
 The session starts at a random location by default. Override with `-seed "<place>"` (e.g. `docker compose up --build` passes no seed; run the binary directly with `-seed`).
 
+## Dashboard
+
+Open http://localhost:8099/dashboard. The Agent thought panel streams the model's live reasoning and keeps a scrollable timeline of every finished thought. Click any thought to re-sync the live view and map to the frame and pose the agent was seeing at that moment.
+
 ## What it does
 
 - **Perceives** one structured Gemini pass per picture (description, named things, objects).
