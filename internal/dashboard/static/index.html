@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>weird-earth · live</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>weird-earth · captain's console</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.21.0/dist/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -11,17 +11,25 @@
 <header>
   <h1>weird-earth <span class="dim">· captain's console</span></h1>
   <div id="status" class="pill off">connecting…</div>
-  <div id="pose" class="mono dim"></div>
+  <div id="session" class="mono dim small">turn 0 · 0.0s</div>
 </header>
 <main>
   <section class="panel" id="p-view">
     <h2>Live view</h2>
     <div class="viewwrap"><img id="frame" alt="current Street View frame"><div id="frame-empty" class="dim">waiting for first picture…</div></div>
     <div id="frame-meta" class="mono dim small"></div>
+    <div class="view-actions" style="margin-top:6px; display:flex; gap:6px;">
+      <button id="btn-copy-pose" class="iconbtn" title="Copy pose">⧉</button>
+      <button id="btn-copy-frame" class="iconbtn" title="Copy frame (base64)">🖼️</button>
+    </div>
   </section>
   <section class="panel" id="p-thought">
     <h2>Agent thought <span class="dim small">(click a past thought to re-sync the view)</span></h2>
     <div id="thought-live" class="thought live"></div>
+    <div class="timeline-controls" style="margin:8px 0 4px; display:flex; gap:6px; align-items:center;">
+      <input id="timeline-search" type="search" placeholder="Search thoughts…" class="small-input">
+      <button id="btn-return-live" class="iconbtn" title="Return to live view">↻</button>
+    </div>
     <div id="thought-timeline" class="timeline" aria-label="thought history"></div>
     <h3>Last tool call</h3>
     <div id="tool" class="mono small"></div>
