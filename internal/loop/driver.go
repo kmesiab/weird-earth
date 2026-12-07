@@ -36,10 +36,10 @@ type Driver interface {
 
 // LLMDriver lets a tool-calling model drive. Reasoning tokens stream to the dashboard.
 type LLMDriver struct {
-	C        *llm.Client
-	Model    string
-	MaxTurns int
-	Images   int // how many recent frames stay in context as images (short-term visual memory)
+	C         *llm.Client
+	Model     string
+	MaxTurns  int
+	Images    int           // how many recent frames stay in context as images (short-term visual memory)
 	TurnPause time.Duration // pause after each final thought so a human can read it
 }
 
