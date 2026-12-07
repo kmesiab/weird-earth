@@ -134,9 +134,14 @@ function bootMap() {
     mapUnavailable();
   }
 }
-bootMap();
 
-// jump is set on search_address teleports. The path still includes those points.
+// ---- SSE (always established, even if the map fails) ----
+const es = new EventSource("/events");
+es.onopen = () => { $("status").textContent = "live"; $("status").className = "pill on"; };
+es.onerror = () => { $("status").textContent = "reconnecting…"; $("status").className = "pill off"; };
+for (const kind of Object.keys(H)) {
+  es.addEventListener(kind, (m) => { const e = JSON.parse(m.data); H[kind](e.data, e.ts); });
+}
 function visit(lat, lng, _jump) {
   pathCoords.push([lng, lat]);
   crumbs.push(point(lng, lat));
@@ -233,9 +238,7 @@ const H = {
   },
 };
 
-const es = new EventSource("/events");
-es.onopen = () => { $("status").textContent = "live"; $("status").className = "pill on"; };
-es.onerror = () => { $("status").textContent = "reconnecting…"; $("status").className = "pill off"; };
-for (const kind of Object.keys(H)) {
-  es.addEventListener(kind, (m) => { const e = JSON.parse(m.data); H[kind](e.data, e.ts); });
-}
+try { bootMap(); } catch (err) { console.error("map boot failed", err); mapUnavailable(); }
+
+// If the map dies asynchronously (e.g. no WebGL2), keep the rest of the console live.
+if (map) map.on("error", (err) => { console.error("map error", err); mapUnavailable(); });
