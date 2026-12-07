@@ -18,26 +18,39 @@ let position = null;
 
 // ---- thought timeline ----
 const framesByTurn = {};   // turn -> base64 jpeg
-const thoughts = [];              // {turn, text, ts, camera}
+const thoughts = [];       // {turn, text, ts, camera}
 let selectedTurn = null;
 let liveText = "";
 let building = false;
+const renderedTurns = new Set();
+let userScrolled = false;
+
+function scrollAtBottom() {
+  const el = $("thought-timeline");
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+}
+
+function appendThoughtEntry(e) {
+  const el = $("thought-timeline");
+  const div = document.createElement("div");
+  div.className = "thought-entry" + (selectedTurn === e.turn ? " active" : "");
+  div.dataset.turn = e.turn;
+  const ts = e.ts ? t(e.ts) : "";
+  const pose = e.camera ? `${e.camera.Heading.toFixed(0)}° hdg` : "";
+  div.innerHTML = `<div class="entry-meta"><span class="turn">t${e.turn}</span><span class="ts dim">${ts}</span><span class="pose dim">${pose}</span></div><div class="entry-text">${esc(e.text)}</div>`;
+  div.onclick = () => showTurn(e.turn);
+  el.appendChild(div);
+  renderedTurns.add(e.turn);
+  // auto-scroll to bottom for new thoughts unless the user is reading back
+  if (scrollAtBottom()) el.scrollTop = el.scrollHeight;
+}
 
 function renderTimeline() {
   const el = $("thought-timeline");
   el.replaceChildren();
-  // newest first
-  for (let i = thoughts.length - 1; i >= 0; i--) {
-    const e = thoughts[i];
-    const div = document.createElement("div");
-    div.className = "thought-entry" + (selectedTurn === e.turn ? " active" : "");
-    div.dataset.turn = e.turn;
-    const ts = e.ts ? t(e.ts) : "";
-    const pose = e.camera ? `${e.camera.Heading.toFixed(0)}° hdg` : "";
-    div.innerHTML = `<div class="entry-meta"><span class="turn">t${e.turn}</span><span class="ts dim">${ts}</span><span class="pose dim">${pose}</span></div><div class="entry-text">${esc(e.text)}</div>`;
-    div.onclick = () => showTurn(e.turn);
-    el.appendChild(div);
-  }
+  renderedTurns.clear();
+  // oldest first so newest sits at the bottom of the scroll feed
+  for (const e of thoughts) appendThoughtEntry(e);
   el.scrollTop = el.scrollHeight;
 }
 
@@ -45,7 +58,10 @@ function showTurn(turn) {
   const img = $("frame");
   const data = framesByTurn[turn];
   if (data) {
+    img.classList.remove("fade-in");
+    void img.offsetWidth; // reflow to retrigger transition
     img.src = "data:image/jpeg;base64," + data;
+    img.classList.add("fade-in");
     img.style.display = "block";
     $("frame-empty").style.display = "none";
   }
@@ -56,8 +72,10 @@ function showTurn(turn) {
     $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
   }
   selectedTurn = turn;
+  userScrolled = true;
   document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => {
     el.classList.toggle("active", parseInt(el.dataset.turn, 10) === turn);
+    if (parseInt(el.dataset.turn, 10) === turn) el.scrollIntoView({ behavior: "smooth", block: "center" });
   });
 }
 
@@ -161,8 +179,8 @@ function anchorMarker(d) {
 const H = {
   camera(d) { $("pose").textContent = `${d.Pano} · ${d.Lat.toFixed(5)}, ${d.Lng.toFixed(5)} · hdg ${d.Heading.toFixed(0)}° · pitch ${d.Pitch.toFixed(0)}° · fov ${d.FOV.toFixed(0)}°`; },
   frame(d) {
-    framesByTurn.set(d.turn, d.image);
-    const img = $("frame"); img.src = "data:image/jpeg;base64," + d.image; img.style.display = "block"; $("frame-empty").style.display = "none";
+    framesByTurn[d.turn] = d.image;
+    const img = $("frame"); img.classList.remove("fade-in"); void img.offsetWidth; img.src = "data:image/jpeg;base64," + d.image; img.classList.add("fade-in"); img.style.display = "block"; $("frame-empty").style.display = "none";
     const c = d.camera; $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""}`;
     H.camera(c);
     selectedTurn = null;
@@ -178,7 +196,7 @@ const H = {
       const text = d.text || liveText || "(no visible reasoning)";
       thoughts.push({ turn: d.turn, text, ts: d.ts, camera: d.camera });
       live.textContent = text;
-      renderTimeline();
+      appendThoughtEntry({ turn: d.turn, text, ts: d.ts, camera: d.camera });
       if (selectedTurn === null) showTurn(d.turn);
     }
   },
@@ -194,6 +212,7 @@ const H = {
     syncMap();
     for (const a of d.anchors || []) H.anchor(a, a.ts);
     for (const n of d.notes || []) H.note(n, n.ts);
+    renderTimeline();
   },
   scene(d) {
     const s = d.structured || {};

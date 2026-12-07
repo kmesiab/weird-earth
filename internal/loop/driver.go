@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/llm"
@@ -39,6 +40,7 @@ type LLMDriver struct {
 	Model    string
 	MaxTurns int
 	Images   int // how many recent frames stay in context as images (short-term visual memory)
+	TurnPause time.Duration // pause after each final thought so a human can read it
 }
 
 func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
@@ -64,6 +66,13 @@ func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
 			thought = reasoning.String()
 		}
 		h.Bus.Publish(events.KindThought, map[string]any{"final": true, "text": thought, "turn": h.turn, "camera": h.Cam})
+		if d.TurnPause > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(d.TurnPause):
+			}
+		}
 		if len(m.ToolCalls) == 0 {
 			msgs = append(msgs, m, llm.Message{Role: "user", Content: "Call exactly one tool."})
 			continue
