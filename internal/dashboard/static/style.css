@@ -23,9 +23,8 @@ main { display:grid; gap:12px; padding:12px; grid-template-columns: 1.4fr 1.6fr 
 .thought.live { border-left-color:var(--acc); }
 .thought .cursor { display:inline-block; width:8px; background:var(--pink); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity:0; } }
-#frame { max-height:100%; max-width:100%; display:none; transition: opacity 0.35s ease; }
-#frame.fade-in { opacity: 1; }
-.timeline { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; max-height:220px; overflow-y:auto; font-size:13px; scroll-behavior: smooth; }
+#frame { max-height:100%; max-width:100%; display:none; }
+.timeline { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; max-height:220px; overflow-y:auto; font-size:13px; }
 .thought-entry { padding:8px 10px; border-bottom:1px solid var(--line); cursor:pointer; transition: background 0.15s ease, border-left 0.15s ease; }
 .thought-entry:hover { background:#21262d; }
 .thought-entry.active { background:#1f3a5f; border-left:3px solid var(--acc); }
