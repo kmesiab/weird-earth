@@ -35,7 +35,9 @@ Return ONLY a JSON object with exactly these keys:
   "proper_nouns": [ {"entity": string, "type": "business|street|landmark|signage|brand|other"} ],
                            // every specific named thing VISIBLE: shop/brand names, street names, landmark names, legible sign text verbatim (original script; add English/romaji in parentheses if obvious). No generic nouns.
   "objects": [ string ]    // up to 20 salient object class labels, lowercase singular nouns ("street lamp", "taxi", "vending machine")
-}`
+}
+
+Ignore Street View interface overlays, watermarks, and image-provider credits: do not mention them in the description, proper_nouns, or objects. In particular, the Google logo or © Google credit at the frame edge is attribution, not a scene brand. Still report Google or any other brand when it appears on an actual sign, vehicle, storefront, or object in the photographed scene.`
 
 // LLMPerceiver does description + proper nouns + object labels in ONE chat call with JSON output.
 type LLMPerceiver struct {
