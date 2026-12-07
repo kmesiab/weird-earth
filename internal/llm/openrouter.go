@@ -7,9 +7,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"syscall"
 	"time"
 )
 
@@ -17,6 +20,38 @@ type Client struct {
 	BaseURL string
 	Key     string
 	HTTP    *http.Client
+}
+
+type HTTPError struct {
+	Path             string
+	StatusCode       int
+	Body             string
+	RetryAfterHeader string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("%s HTTP %d: %.300s", e.Path, e.StatusCode, e.Body)
+}
+
+func (e *HTTPError) Retryable() bool {
+	return e.StatusCode == http.StatusRequestTimeout || e.StatusCode == http.StatusTooManyRequests || e.StatusCode >= 500 && e.StatusCode <= 599
+}
+
+func (e *HTTPError) RetryAfter() string { return e.RetryAfterHeader }
+
+// Retryable reports transient HTTP and transport errors that may succeed on retry.
+func Retryable(err error) bool {
+	var status interface{ Retryable() bool }
+	if errors.As(err, &status) {
+		return status.Retryable()
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary()) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE)
 }
 
 func NewOpenRouter(key string) *Client {
@@ -85,7 +120,7 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s HTTP %d: %.300s", path, resp.StatusCode, b)
+		return &HTTPError{Path: path, StatusCode: resp.StatusCode, Body: string(b), RetryAfterHeader: resp.Header.Get("Retry-After")}
 	}
 	return json.Unmarshal(b, out)
 }

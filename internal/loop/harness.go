@@ -5,14 +5,18 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/geo"
+	"github.com/kmesiab/weird-earth/internal/llm"
 	"github.com/kmesiab/weird-earth/internal/memory"
+	"github.com/kmesiab/weird-earth/internal/vision"
 )
 
 // Harness owns the clients, the camera, and per-session state. Step is its only entry point.
@@ -44,6 +48,50 @@ type Harness struct {
 }
 
 var errUnableToSee = errors.New("unable to see current scene")
+
+const maxCaptureAttempts = 3
+
+func retryTransient[T any](ctx context.Context, h *Harness, label string, call func() (T, error)) (T, error) {
+	var zero T
+	for attempt := 1; attempt <= maxCaptureAttempts; attempt++ {
+		value, err := call()
+		if err == nil {
+			return value, nil
+		}
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		if !llm.Retryable(err) || attempt == maxCaptureAttempts {
+			return zero, err
+		}
+		delay := retryDelay(err, attempt)
+		h.logf("    %s request failed temporarily; retrying in %s (attempt %d/%d)", label, delay, attempt+1, maxCaptureAttempts)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return zero, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return zero, errors.New("retry loop ended unexpectedly")
+}
+
+func retryDelay(err error, attempt int) time.Duration {
+	delay := time.Duration(attempt) * 500 * time.Millisecond
+	var retryAfter interface{ RetryAfter() string }
+	if errors.As(err, &retryAfter) {
+		value := strings.TrimSpace(retryAfter.RetryAfter())
+		if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
+			delay = time.Duration(seconds) * time.Second
+		} else if at, err := http.ParseTime(value); err == nil {
+			if wait := time.Until(at); wait > 0 {
+				delay = wait
+			}
+		}
+	}
+	return min(delay, 10*time.Second) // shortcut: cap Retry-After at 10s; raise if the provider commonly requires longer waits
+}
 
 // Init registers the tool set. Call once after filling the dependencies.
 func (h *Harness) Init() {
@@ -121,8 +169,13 @@ type sceneNotes struct {
 // capture: Static image -> disk -> one Gemini pass -> weather/region -> embed -> kNN -> store.
 func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []byte, sceneNotes, error) {
 	var n sceneNotes
-	img, err := h.SV.Image(ctx, cam.Pano, cam.Heading, cam.Pitch, cam.FOV)
+	img, err := retryTransient(ctx, h, "Street View image", func() ([]byte, error) {
+		return h.SV.Image(ctx, cam.Pano, cam.Heading, cam.Pitch, cam.FOV)
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, n, ctx.Err()
+		}
 		return nil, nil, n, fmt.Errorf("%w: Street View image request: %w", errUnableToSee, err)
 	}
 	h.Bus.Publish(events.KindFrame, map[string]any{"image": base64.StdEncoding.EncodeToString(img), "camera": *cam, "turn": h.turn})
@@ -134,8 +187,13 @@ func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []by
 		return nil, nil, n, err
 	}
 	t0 := time.Now()
-	p, err := h.Vis.Perceive(ctx, img)
+	p, err := retryTransient(ctx, h, "vision analysis", func() (vision.Perception, error) {
+		return h.Vis.Perceive(ctx, img)
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, n, ctx.Err()
+		}
 		return nil, nil, n, fmt.Errorf("%w: vision: %w", errUnableToSee, err)
 	}
 	h.logf("    vision %s %.1fs: %d proper nouns, %d objects", h.Vis.Name(), time.Since(t0).Seconds(), len(p.ProperNouns), len(p.Objects))

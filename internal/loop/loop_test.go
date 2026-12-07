@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/geocode"
@@ -27,11 +29,46 @@ func (fixedVision) Perceive(context.Context, []byte) (vision.Perception, error) 
 	return vision.ParseRaw(`{"description":"busy street with a large screen","proper_nouns":[{"entity":"MODI","type":"business"}],"objects":["screen","tree"]}`)
 }
 
-type failingVision struct{}
+type failingVision struct{ calls int }
 
-func (failingVision) Name() string { return "failing-vision" }
-func (failingVision) Perceive(context.Context, []byte) (vision.Perception, error) {
-	return vision.Perception{}, errors.New("402 insufficient credits")
+func (*failingVision) Name() string { return "failing-vision" }
+func (v *failingVision) Perceive(context.Context, []byte) (vision.Perception, error) {
+	v.calls++
+	return vision.Perception{}, &llm.HTTPError{Path: "/chat/completions", StatusCode: http.StatusPaymentRequired, Body: "insufficient credits"}
+}
+
+type retryingVision struct {
+	remaining int
+	calls     int
+}
+
+func (v *retryingVision) Name() string { return "retrying-vision" }
+func (v *retryingVision) Perceive(context.Context, []byte) (vision.Perception, error) {
+	v.calls++
+	if v.remaining > 0 {
+		v.remaining--
+		return vision.Perception{}, &llm.HTTPError{Path: "/chat/completions", StatusCode: http.StatusServiceUnavailable, Body: "temporary upstream failure"}
+	}
+	return vision.Perception{Description: "A clear scene.", Objects: []string{"street"}}, nil
+}
+
+type retryingStreetView struct {
+	calls int
+	image []byte
+}
+
+func (*retryingStreetView) Resolve(context.Context, string, string, int) (streetview.Pano, error) {
+	return streetview.Pano{}, errors.New("unused")
+}
+func (s *retryingStreetView) Image(context.Context, string, float64, float64, float64) ([]byte, error) {
+	s.calls++
+	if s.calls < 3 {
+		return nil, &streetview.HTTPError{StatusCode: http.StatusServiceUnavailable, Body: "temporary upstream failure"}
+	}
+	return s.image, nil
+}
+func (*retryingStreetView) Links(context.Context, string) ([]streetview.Link, bool) {
+	return nil, false
 }
 
 type quietCtx struct{}
@@ -196,7 +233,8 @@ func TestLLMDriverPublishesOnlyPublicFieldNotes(t *testing.T) {
 func TestLLMDriverStopsAndReportsVisionFailure(t *testing.T) {
 	h := newHarness(t)
 	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
-	h.Vis = failingVision{}
+	perceiver := &failingVision{}
+	h.Vis = perceiver
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
@@ -208,11 +246,14 @@ func TestLLMDriverStopsAndReportsVisionFailure(t *testing.T) {
 	client := llm.NewOpenRouter("test")
 	client.BaseURL, client.HTTP = server.URL, server.Client()
 	err := (LLMDriver{C: client, Model: "fixture-model", MaxTurns: 5}).Run(context.Background(), h, "")
-	if !errors.Is(err, errUnableToSee) || !strings.Contains(err.Error(), "402 insufficient credits") {
+	if !errors.Is(err, errUnableToSee) || !strings.Contains(err.Error(), "HTTP 402: insufficient credits") {
 		t.Fatalf("driver error = %v", err)
 	}
 	if calls != 1 {
 		t.Fatalf("driver made %d model requests after vision failed; want 1", calls)
+	}
+	if perceiver.calls != 1 {
+		t.Fatalf("driver retried permanent vision failure %d times; want 1", perceiver.calls)
 	}
 	past, _, cancel := h.Bus.Subscribe()
 	defer cancel()
@@ -222,11 +263,102 @@ func TestLLMDriverStopsAndReportsVisionFailure(t *testing.T) {
 			continue
 		}
 		data := event.Data.(map[string]any)
-		if result, _ := data["result"].(string); strings.Contains(result, "ERROR: unable to see current scene: vision: 402 insufficient credits") {
+		if result, _ := data["result"].(string); strings.Contains(result, "ERROR: unable to see current scene: vision: /chat/completions HTTP 402: insufficient credits") {
 			reported = true
 		}
 	}
 	if !reported {
 		t.Fatal("vision failure wasn't reported in the dashboard tool event")
+	}
+}
+
+func TestPictureRetriesTransientVisionError(t *testing.T) {
+	h := newHarness(t)
+	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
+	perceiver := &retryingVision{remaining: 2}
+	h.Vis = perceiver
+	obs := h.Step(context.Background(), TakePicture, nil)
+	if strings.HasPrefix(obs.Text, "ERROR:") || perceiver.calls != 3 {
+		t.Fatalf("picture after transient failures = %q; vision calls = %d", obs.Text, perceiver.calls)
+	}
+	if h.fatalErr != nil {
+		t.Fatalf("transient vision failures stayed fatal: %v", h.fatalErr)
+	}
+}
+
+func TestPictureStopsAfterTransientRetryLimit(t *testing.T) {
+	h := newHarness(t)
+	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
+	perceiver := &retryingVision{remaining: 10}
+	h.Vis = perceiver
+	obs := h.Step(context.Background(), TakePicture, nil)
+	if perceiver.calls != maxCaptureAttempts || !strings.HasPrefix(obs.Text, "ERROR: unable to see current scene:") {
+		t.Fatalf("picture after retry limit = %q; vision calls = %d", obs.Text, perceiver.calls)
+	}
+	if h.fatalErr == nil {
+		t.Fatal("exhausted vision retries did not stop the run")
+	}
+}
+
+func TestPictureRetriesTransientImageFetch(t *testing.T) {
+	if _, err := os.Stat("../../fixtures/photos/p0.jpg"); err != nil {
+		t.Skip("fixtures missing")
+	}
+	image, err := os.ReadFile("../../fixtures/photos/p0.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t)
+	sv := &retryingStreetView{image: image}
+	h.SV = sv
+	h.Cam = Camera{Pano: "fixture", Lat: 35.6595, Lng: 139.7005}
+	obs := h.Step(context.Background(), TakePicture, nil)
+	if strings.HasPrefix(obs.Text, "ERROR:") || sv.calls != 3 {
+		t.Fatalf("picture after transient fetch failures = %q; image calls = %d", obs.Text, sv.calls)
+	}
+	if h.fatalErr != nil {
+		t.Fatalf("transient image failures stayed fatal: %v", h.fatalErr)
+	}
+}
+
+func TestPictureDoesNotRetryCreditErrors(t *testing.T) {
+	h := newHarness(t)
+	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
+	perceiver := &failingVision{}
+	h.Vis = perceiver
+	obs := h.Step(context.Background(), TakePicture, nil)
+	if !strings.Contains(obs.Text, "HTTP 402: insufficient credits") {
+		t.Fatalf("picture error = %q", obs.Text)
+	}
+	if perceiver.calls != 1 {
+		t.Fatalf("credit failure retried %d times; want 1", perceiver.calls)
+	}
+	if h.fatalErr == nil || !errors.Is(h.fatalErr, errUnableToSee) {
+		t.Fatalf("credit error was not fatal: %v", h.fatalErr)
+	}
+}
+
+func TestRetryDelayHonorsAndBoundsRetryAfter(t *testing.T) {
+	if got := retryDelay(&llm.HTTPError{StatusCode: http.StatusTooManyRequests, RetryAfterHeader: "3"}, 1); got != 3*time.Second {
+		t.Fatalf("Retry-After delay = %s; want 3s", got)
+	}
+	if got := retryDelay(&llm.HTTPError{StatusCode: http.StatusTooManyRequests, RetryAfterHeader: "60"}, 1); got != 10*time.Second {
+		t.Fatalf("bounded Retry-After delay = %s; want 10s", got)
+	}
+}
+
+func TestRetryableClassifiesTransientVisionFailures(t *testing.T) {
+	for _, status := range []int{http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable} {
+		if !llm.Retryable(&llm.HTTPError{StatusCode: status}) {
+			t.Errorf("HTTP %d should be retryable", status)
+		}
+	}
+	for _, status := range []int{http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusBadRequest} {
+		if llm.Retryable(&llm.HTTPError{StatusCode: status}) {
+			t.Errorf("HTTP %d should not be retryable", status)
+		}
+	}
+	if !llm.Retryable(&net.DNSError{IsTimeout: true}) {
+		t.Fatal("network timeout should be retryable")
 	}
 }
