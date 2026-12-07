@@ -120,6 +120,8 @@ Flags: `-turn-step -pitch-step -fov-step -vision-model -embed-model -driver-mode
 
 `-hold` keeps the dashboard listening after the exploration loop returns. On a loop error the process logs `session ended with error`, leaves the dashboard up for the whole hold window so the failed run can be inspected, then exits with that error. A clean session logs the anchor count and memory stats, holds the same way, and exits 0. The default is `-hold 0`: the process returns immediately and the dashboard comes down with it. An interrupt during the hold ends the wait early. Docker passes `-hold 8760h`.
 
+If the Street View image request or vision pass fails, exploration stops immediately and reports the error instead of asking the model to retry indefinitely. The dashboard's last tool call shows the failure while `-hold` keeps the session available for inspection.
+
 Build the binary you run from merged `main`: clone the repo or check out `main`, then `go build` (or `make build`). A hand-patched working tree is not the copy to leave running. A clone initialized with SHA-256 objects cannot fetch this repo — GitHub serves SHA-1 — so that checkout is recovered with a fresh clone of `main`.
 
 Without `OPENROUTER_API_KEY`, vision and embeddings fall back to a stub perceiver and a hashing embedder. The default `-driver llm` does not start without that key.
