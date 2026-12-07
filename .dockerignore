@@ -1,0 +1,23 @@
+# Secrets and local runtime data must not enter the build context.
+.git
+.env
+.env.*
+!.env.example
+bin
+*.db
+*.db-shm
+*.db-wal
+*.pem
+*.key
+*.p12
+*.pfx
+session.json
+credentials.json
+service-account*.json
+id_rsa
+id_ed25519
+journal.md
+frames
+captains-log
+screenshots-dashboard
+*.log

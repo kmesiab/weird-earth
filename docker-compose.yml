@@ -1,0 +1,26 @@
+# Copy .env.example to .env and fill in keys before `docker compose up`.
+# .env is gitignored. Those values are injected at runtime and are not
+# baked into the image.
+
+services:
+  weird-earth:
+    build: .
+    image: weird-earth
+    env_file: .env
+    ports:
+      - "8099:8099"
+    volumes:
+      - weird-earth-data:/data
+    command:
+      - -http
+      - ":8099"
+      - -db
+      - /data/memory.db
+      - -data
+      - /data
+      - -hold
+      - 8760h
+    restart: unless-stopped
+
+volumes:
+  weird-earth-data:
