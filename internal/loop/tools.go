@@ -279,7 +279,7 @@ func (dropAnchor) Description() string {
 func (dropAnchor) Schema() map[string]any {
 	return schema([]string{"title", "observation"}, map[string]string{
 		"title":       "Short headline for the oddity",
-		"observation": "What is strange here and why it made you stop (2-5 sentences)",
+		"observation": "A 4–7 sentence field entry: vivid details, why they feel surprising or meaningful, what they might reveal about this place, and one question or comparison. Distinguish visible facts from guesses; be curious, warm, and specific.",
 	})
 }
 func (t dropAnchor) Execute(ctx context.Context, cam *Camera, args map[string]string) (Observation, error) {
@@ -317,7 +317,7 @@ func (t dropAnchor) Execute(ctx context.Context, cam *Camera, args map[string]st
 		return Observation{}, err
 	}
 	h.Anchors = append(h.Anchors, res)
-	h.Bus.Publish(events.KindAnchor, map[string]any{"title": title, "lat": sc.Lat, "lng": sc.Lon, "sha": res.SHA, "url": res.URL})
+	h.Bus.Publish(events.KindAnchor, map[string]any{"title": title, "observation": obs, "description": sc.Description, "region": sc.Region, "lat": sc.Lat, "lng": sc.Lon, "sha": res.SHA, "url": res.URL})
 	return Observation{Text: fmt.Sprintf("ANCHOR DROPPED: %q committed (%s), with %d field note(s). Scene #%d remembered as logged.", title, ref, notes, sc.ID), Image: img}, nil
 }
 
