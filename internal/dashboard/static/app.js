@@ -17,7 +17,7 @@ const historyPts = [];
 let position = null;
 
 // ---- thought timeline ----
-const framesByTurn = new Map();   // turn -> base64 jpeg
+const framesByTurn = {};   // turn -> base64 jpeg
 const thoughts = [];              // {turn, text, ts, camera}
 let selectedTurn = null;
 let liveText = "";
@@ -43,7 +43,7 @@ function renderTimeline() {
 
 function showTurn(turn) {
   const img = $("frame");
-  const data = framesByTurn.get(turn);
+  const data = framesByTurn[turn];
   if (data) {
     img.src = "data:image/jpeg;base64," + data;
     img.style.display = "block";
