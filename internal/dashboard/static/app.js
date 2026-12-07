@@ -6,19 +6,15 @@ const t = (ts) => new Date(ts).toLocaleTimeString();
 
 // ---- map (MapLibre + OpenFreeMap Liberty, keyless) ----
 // https://openfreemap.org/quick_start/ — style URL confirmed there.
-const map = new Map({
-  container: "map",
-  style: "https://tiles.openfreemap.org/styles/liberty",
-  center: [139.7005, 35.6595], // lng, lat — Shibuya, same opening view as before
-  zoom: 16,
-});
-map.addControl(new NavigationControl(), "top-left");
+// MapLibre 6 throws if WebGL2 is missing. That must not stop the SSE panels.
+let map = null;
+let mapReady = false;
+let historyDirty = false;
 
 const pathCoords = [];
 const crumbs = [];
 const historyPts = [];
 let position = null;
-let mapReady = false;
 
 const fc = (features) => ({ type: "FeatureCollection", features });
 const point = (lng, lat) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [lng, lat] } });
@@ -26,22 +22,33 @@ function pathData() {
   if (pathCoords.length < 2) return fc([]);
   return { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: pathCoords } };
 }
+function mapUnavailable() {
+  map = null;
+  mapReady = false;
+  const el = $("map");
+  el.replaceChildren();
+  el.classList.add("map-unavailable");
+  el.textContent = "Map unavailable — this browser has no WebGL2. The rest of the console is still live.";
+}
 function syncMap() {
-  if (!mapReady) return;
+  if (!mapReady || !map) return;
   map.getSource("path").setData(pathData());
   map.getSource("crumbs").setData(fc(crumbs));
-  map.getSource("history-pts").setData(fc(historyPts));
+  if (historyDirty) {
+    map.getSource("history-pts").setData(fc(historyPts));
+    historyDirty = false;
+  }
   map.getSource("position").setData(position ? fc([position]) : fc([]));
 }
-
-map.on("load", () => {
+function onMapLoad() {
+  if (!map) return;
   map.addSource("path", { type: "geojson", data: pathData() });
   map.addLayer({
     id: "path", type: "line", source: "path",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-color": "#58a6ff", "line-width": 3, "line-opacity": 0.85 },
   });
-  map.addSource("history-pts", { type: "geojson", data: fc(historyPts) });
+  map.addSource("history-pts", { type: "geojson", data: fc([]) });
   map.addLayer({
     id: "history-pts", type: "circle", source: "history-pts",
     paint: {
@@ -63,9 +70,26 @@ map.on("load", () => {
     },
   });
   mapReady = true;
+  if (historyPts.length) historyDirty = true;
   syncMap();
   map.resize();
-});
+}
+function bootMap() {
+  try {
+    map = new Map({
+      container: "map",
+      style: "https://tiles.openfreemap.org/styles/liberty",
+      center: [139.7005, 35.6595], // lng, lat (Shibuya)
+      zoom: 16,
+    });
+    map.addControl(new NavigationControl(), "top-left");
+    map.on("load", onMapLoad);
+  } catch (err) {
+    console.error(err);
+    mapUnavailable();
+  }
+}
+bootMap();
 
 // jump is set on search_address teleports. The path still includes those points.
 function visit(lat, lng, _jump) {
@@ -73,14 +97,21 @@ function visit(lat, lng, _jump) {
   crumbs.push(point(lng, lat));
   position = point(lng, lat);
   syncMap();
-  map.panTo([lng, lat], { animate: true });
+  if (!map) return;
+  try { map.panTo([lng, lat], { animate: true }); }
+  catch (err) { console.error(err); }
 }
 function anchorMarker(d) {
-  const marker = new Marker()
-    .setLngLat([d.lng, d.lat])
-    .setPopup(new Popup().setHTML(`<b>${esc(d.title)}</b><br>${esc((d.sha || "").slice(0, 12))}`))
-    .addTo(map);
-  if (d.title) marker.getElement().title = d.title;
+  if (!map) return;
+  try {
+    const marker = new Marker()
+      .setLngLat([d.lng, d.lat])
+      .setPopup(new Popup().setHTML(`<b>${esc(d.title)}</b><br>${esc((d.sha || "").slice(0, 12))}`))
+      .addTo(map);
+    if (d.title) marker.getElement().title = d.title;
+  } catch (err) {
+    console.error(err);
+  }
 }
 
 // ---- handlers ----
@@ -104,7 +135,9 @@ const H = {
   },
   visit(d) { visit(d.lat, d.lng, d.jump); },
   history(d) { // prior sessions, from long-term memory
+    const before = historyPts.length;
     for (const v of d.visits || []) historyPts.push(point(v.lng, v.lat));
+    if (historyPts.length !== before) historyDirty = true;
     syncMap();
     for (const a of d.anchors || []) H.anchor(a, a.ts);
     for (const n of d.notes || []) H.note(n, n.ts);

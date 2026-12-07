@@ -14,6 +14,7 @@ main { display:grid; gap:12px; padding:12px; grid-template-columns: 1.25fr 1fr 1
 #p-thought { grid-row: 1; grid-column: 2; }
 #p-map { grid-row: 1; grid-column: 3; display:flex; flex-direction:column; }
 #map { flex:1; border-radius:8px; min-height:200px; background:#0b0f14; overflow:hidden; }
+#map.map-unavailable { display:flex; align-items:center; justify-content:center; padding:16px; text-align:center; color:var(--dim); }
 #map .maplibregl-popup-content { color:#1f2328; }
 .viewwrap { position:relative; height:330px; display:flex; align-items:center; justify-content:center; background:#000; border-radius:8px; overflow:hidden; }
 #frame { max-height:100%; max-width:100%; display:none; }
