@@ -14,6 +14,7 @@ import (
 
 // ChatStream is Chat with stream=true; onDelta receives content tokens as they arrive and
 // onReasoning receives reasoning tokens (OpenRouter's delta.reasoning) when the model emits them.
+// Callers that publish user-visible text should keep these separate from onDelta.
 // Tool-call fragments are accumulated by index and returned on the final message.
 func (c *Client) ChatStream(ctx context.Context, req ChatRequest, onDelta, onReasoning func(string)) (Message, error) {
 	body, err := json.Marshal(struct {

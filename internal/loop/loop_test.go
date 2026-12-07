@@ -2,7 +2,9 @@ package loop
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/geocode"
+	"github.com/kmesiab/weird-earth/internal/llm"
 	"github.com/kmesiab/weird-earth/internal/memory"
 	"github.com/kmesiab/weird-earth/internal/mock"
 	"github.com/kmesiab/weird-earth/internal/streetview"
@@ -135,5 +138,49 @@ func TestToolSchemas(t *testing.T) {
 	}
 	if len(got) != 12 {
 		t.Errorf("want 12 tools, got %d", len(got))
+	}
+}
+
+func TestLLMDriverPublishesOnlyPublicFieldNotes(t *testing.T) {
+	h := newHarness(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Reasoning map[string]any `json:"reasoning"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if req.Reasoning["enabled"] != true || req.Reasoning["exclude"] != true {
+			t.Errorf("reasoning request = %#v", req.Reasoning)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"reasoning\":\"private chain of thought\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"content\":\"I notice an unusual doorway and want to inspect it.\"}}]}\n\n" +
+			"data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	client := llm.NewOpenRouter("test")
+	client.BaseURL, client.HTTP = server.URL, server.Client()
+	history, events, cancel := h.Bus.Subscribe()
+	defer cancel()
+	if len(history) != 0 {
+		t.Fatalf("unexpected starting events: %#v", history)
+	}
+	if err := (LLMDriver{C: client, Model: "fixture-model", MaxTurns: 1}).Run(context.Background(), h, ""); err != nil {
+		t.Fatal(err)
+	}
+	var fieldNote string
+	for range 3 {
+		event := <-events
+		data := event.Data.(map[string]any)
+		if _, exists := data["reasoning"]; exists {
+			t.Fatalf("private reasoning was published: %#v", data)
+		}
+		if data["final"] == true {
+			fieldNote, _ = data["text"].(string)
+		}
+	}
+	if fieldNote != "I notice an unusual doorway and want to inspect it." {
+		t.Fatalf("public field note = %q", fieldNote)
 	}
 }

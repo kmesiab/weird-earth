@@ -25,7 +25,7 @@ Use recall when you wonder whether you've been somewhere or seen something. Be c
 
 For each captain's-log entry, write 4–7 specific, lively sentences. Describe the details that caught your eye, why they feel surprising or meaningful, what they might reveal about this place, and one question or comparison that makes you want to keep exploring. Separate what you can see from what you infer. Prefer thoughtful, concrete entries over generic summaries; log worthy discoveries often, but never invent details or log the same thing twice.
 
-Rules: EVERY turn, write 2–4 sentences of visible field notes in plain text before calling exactly ONE tool. Say what you notice, what puzzles you, and what you hope the next action will reveal. Be exploratory, not task-obsessed.`
+Rules: EVERY turn, write 2–4 sentences of public field notes in plain text before calling exactly ONE tool. Briefly explain what you notice, what puzzles you, and what you hope the next action will reveal. This is a concise user-facing explanation, not private chain-of-thought. Be exploratory, not task-obsessed.`
 
 // Driver chooses verbs.
 type Driver interface {
@@ -34,7 +34,7 @@ type Driver interface {
 
 // ---------- LLM driver ----------
 
-// LLMDriver lets a tool-calling model drive. Reasoning tokens stream to the dashboard.
+// LLMDriver lets a tool-calling model drive. Public field notes stream to the dashboard.
 type LLMDriver struct {
 	C         *llm.Client
 	Model     string
@@ -50,20 +50,16 @@ func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
 	imagesKept := max(d.Images, 1)
 	for turn := 0; turn < d.MaxTurns; turn++ {
 		h.Bus.Publish(events.KindThought, map[string]any{"start": true})
-		var reasoning strings.Builder
 		m, err := d.C.ChatStream(ctx, llm.ChatRequest{Model: d.Model, Messages: msgs, Tools: tools, MaxTokens: 1500,
-			Reasoning: map[string]any{"effort": "low"}},
+			Reasoning: map[string]any{"enabled": true, "exclude": true}},
 			func(tok string) { h.Bus.Publish(events.KindThought, map[string]any{"delta": tok}) },
-			func(tok string) {
-				reasoning.WriteString(tok)
-				h.Bus.Publish(events.KindThought, map[string]any{"reasoning": tok})
-			})
+			nil)
 		if err != nil {
 			return err
 		}
 		thought, _ := m.Content.(string)
 		if strings.TrimSpace(thought) == "" {
-			thought = reasoning.String()
+			thought = "(no public field note)"
 		}
 		h.Bus.Publish(events.KindThought, map[string]any{"final": true, "text": thought, "turn": h.turn, "camera": h.Cam})
 		if d.TurnPause > 0 {

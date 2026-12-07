@@ -64,7 +64,9 @@ The captain's log is stored only in SQLite. Each `anchors` row stores its title,
 
 ## Dashboard
 
-`http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Tabs: Live (current frame, thought, map, latest scene, memory) · Journey (searchable thoughts, actions, visits, notes, and anchors) · Summary (searchable captain's-log entries).
+`http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Tabs: Live (current frame, public field note, map, latest scene, memory) · Journey (searchable field notes, actions, visits, notes, and anchors) · Summary (searchable captain's-log entries).
+
+![Live dashboard with a public field note](docs/images/dashboard-public-field-note.png)
 
 The screenshots below use fixture data to show the redesigned tabs:
 
@@ -74,7 +76,7 @@ The screenshots below use fixture data to show the redesigned tabs:
 
 ![Captain's log summary](docs/images/dashboard-summary-redesign.png)
 
-The **Live** tab streams the current thought and frame. **Journey** is a searchable timeline of thoughts, moves, notes, tool calls, and log entries; selecting a thought returns to its frame and map location. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each thought so you can read it before the agent moves on.
+The **Live** tab streams the current public field note and frame. **Journey** is a searchable timeline of field notes, moves, notes, tool calls, and log entries; selecting a field note returns to its frame and map location. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each field note so you can read it before the agent moves on.
 
 Live view is the current Street View frame and the pose line under it: pano id, heading, pitch, fov, and the photo credit.
 
@@ -110,7 +112,7 @@ Set these in `.env`:
 | `GOOGLE_MAPS_API_KEY` | Google Maps Platform key (required for live Street View) |
 | `OPENROUTER_API_KEY` | OpenRouter key for vision, embeddings, and the LLM driver (required) |
 | `WEIRD_TURNS` | Max moves per session before the session ends (default 20) |
-| `WEIRD_TURN_PAUSE` | Pause after each final agent thought so it's readable on the dashboard (e.g. `2s`). Empty = no pause. |
+| `WEIRD_TURN_PAUSE` | Pause after each final public field note so it's readable on the dashboard (e.g. `2s`). Empty = no pause. |
 
 The session starts at a random location by default. Override with `-seed "<place>"` (e.g. `docker compose up --build` passes no seed; run the binary directly with `-seed`).
 
@@ -143,7 +145,7 @@ A small always-on host is an AWS Lightsail 2 GB bundle (`small_3_0`: 2 vCPU / 2 
 
 ## API cost
 
-As of Dec 6, 2026. OpenRouter cumulative usage is about $1.67, under a $10 weekly cap. The vision and driver model is `google/gemini-3.5-flash`. Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
+Driver (thought + tool selection) defaults to OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`; Gemini `google/gemini-3.5-flash` is used only for scene vision. The free route is subject to provider rate limits and availability. Internal reasoning is requested but excluded from model responses; the dashboard displays the model's concise, user-facing field note, not private chain-of-thought. Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
 
 ## Terms
 

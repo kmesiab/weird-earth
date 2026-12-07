@@ -14,7 +14,7 @@ const (
 	KindCamera  = "camera"  // camera pose changed
 	KindScene   = "scene"   // Gemini structured output for a scene
 	KindNote    = "note"    // take_notes entry
-	KindThought = "thought" // model reasoning (delta tokens or full)
+	KindThought = "thought" // public field notes (delta tokens or full)
 	KindTool    = "tool"    // a tool call and its result
 	KindVisit   = "visit"   // a panorama was visited (map path)
 	KindAnchor  = "anchor"  // a captain's-log entry landed

@@ -62,7 +62,7 @@ func run(ctx context.Context, argv []string) error {
 	visionModel := fl.String("vision-model", "google/gemini-3.5-flash", "OpenRouter vision model (single structured pass)")
 	embedModel := fl.String("embed-model", "openai/text-embedding-3-small", "OpenRouter embedding model")
 	embedDim := fl.Int("embed-dim", 1536, "embedding dimension")
-	driverModel := fl.String("driver-model", "google/gemini-3.5-flash", "OpenRouter tool-calling model for -driver llm")
+	driverModel := fl.String("driver-model", "nvidia/nemotron-3.5-super-vl:free", "OpenRouter tool-calling model for -driver llm")
 	addr := fl.String("http", ":8099", "dashboard listen address (empty to disable)")
 	hold := fl.Duration("hold", 0, "keep the dashboard up this long after the session ends")
 	cfg := loop.DefaultConfig()

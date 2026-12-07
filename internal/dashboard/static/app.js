@@ -78,7 +78,7 @@ function journeyEntryHTML(e) {
     const args = Object.entries(e.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
     return `<div class="entry-meta"><span class="type tool">${esc(e.verb)}</span>${ts}<span class="pose dim">turn ${e.turn}</span></div><div class="entry-text">${esc(args)}${e.result ? `<br>${esc(e.result)}` : ""}</div>`;
   }
-  return `<div class="entry-meta"><span class="type anchor">anchor</span>${ts}<span class="pose dim">⚓ #${esc(e.id)}</span></div><div class="entry-text"><b>${esc(e.title)}</b>${e.observation ? `<br>${esc(e.observation)}` : ""}</div>`;
+  return `<div class="entry-meta"><span class="type anchor">anchor</span>${ts}<span class="pose dim">⚓ #${esc(e.id)}</span></div><div class="entry-text"><b>${esc(e.title)}</b>${e.observation ? `<div>${esc(e.observation)}</div>` : ""}</div>`;
 }
 
 function renderJourney() {
@@ -317,10 +317,9 @@ const H = {
     const live = $("thought-live");
     if (d.start) { liveText = ""; building = true; live.textContent = ""; }
     if (d.delta) { liveText += d.delta; live.textContent = liveText; }
-    if (d.reasoning) { liveText += d.reasoning; live.textContent = liveText; }
     if (d.final) {
       building = false;
-      const text = d.text || liveText || "(no visible reasoning)";
+      const text = d.text || liveText || "(no public field note)";
       const entry = { turn: d.turn, text, ts: d.ts || ts, camera: d.camera, sceneId: d.scene };
       thoughts.push(entry);
       journey.push({ type: "thought", ...entry });
