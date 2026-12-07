@@ -25,6 +25,7 @@ These instructions apply to all work in this repository.
 
 ## Pull requests
 
+- Before opening, marking ready, or presenting a PR, read and follow `.opencode/skills/pr-readiness/SKILL.md`. Use a draft PR to trigger CI and do not share it as ready until all required remote checks pass on the latest commit.
 - All repository changes must be delivered in a PR against `main`; do not commit directly to `main` or merge a PR unless explicitly asked.
 - Before opening the PR, review the complete diff, ensure it contains no unrelated user changes or secrets, run `git diff --check`, and verify the branch is based on the latest `origin/main`.
 - Push the topic branch and create a PR with a concise summary and verification results. If push/PR creation is blocked by missing permissions or tooling, leave the work on the topic branch and clearly report what remains.
