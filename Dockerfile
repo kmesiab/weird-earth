@@ -32,26 +32,29 @@ RUN mkdir -p /out/data && chown 65532:65532 /out/data
 # two libraries it needs beyond glibc.
 FROM debian:bookworm-slim AS git
 
+ARG TARGETARCH
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /opt/git/bin /opt/git/lib/x86_64-linux-gnu \
-    && cp -a /usr/bin/git /opt/git/bin/git \
-    && cp -a /usr/lib/git-core /opt/git/git-core \
-    && cp -a /usr/share/git-core /opt/git/share-git-core \
-    && cp -aL /usr/lib/x86_64-linux-gnu/libpcre2-8.so.0 /opt/git/lib/x86_64-linux-gnu/libpcre2-8.so.0 \
-    && cp -aL /usr/lib/x86_64-linux-gnu/libz.so.1 /opt/git/lib/x86_64-linux-gnu/libz.so.1
+    && case "$TARGETARCH" in \
+         amd64) triplet=x86_64-linux-gnu ;; \
+         arm64) triplet=aarch64-linux-gnu ;; \
+         *) echo "unsupported arch: $TARGETARCH" >&2; exit 1 ;; \
+       esac \
+    && mkdir -p /opt/git/rootfs/usr/bin /opt/git/rootfs/usr/lib /opt/git/rootfs/usr/share "/opt/git/rootfs/lib/$triplet" \
+    && cp -a /usr/bin/git /opt/git/rootfs/usr/bin/git \
+    && cp -a /usr/lib/git-core /opt/git/rootfs/usr/lib/git-core \
+    && cp -a /usr/share/git-core /opt/git/rootfs/usr/share/git-core \
+    && cp -aL "/usr/lib/$triplet/libpcre2-8.so.0" "/opt/git/rootfs/lib/$triplet/" \
+    && cp -aL "/usr/lib/$triplet/libz.so.1" "/opt/git/rootfs/lib/$triplet/"
 
 FROM gcr.io/distroless/base-debian12:nonroot
 
 COPY --from=build /out/weird-earth /weird-earth
 COPY --from=build --chown=65532:65532 /out/data /data
 
-COPY --from=git /opt/git/bin/git /usr/bin/git
-COPY --from=git /opt/git/git-core /usr/lib/git-core
-COPY --from=git /opt/git/share-git-core /usr/share/git-core
-COPY --from=git /opt/git/lib/x86_64-linux-gnu/libpcre2-8.so.0 /lib/x86_64-linux-gnu/libpcre2-8.so.0
-COPY --from=git /opt/git/lib/x86_64-linux-gnu/libz.so.1 /lib/x86_64-linux-gnu/libz.so.1
+COPY --from=git /opt/git/rootfs/ /
 
 USER nonroot
 
