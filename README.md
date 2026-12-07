@@ -81,7 +81,7 @@ With no token it commits to a local git repo instead (`/workspace/weird-earth/ca
 ## Dashboard
 
 `http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`.
-Panels: live view · agent thought (streamed tokens/reasoning) · map (Leaflet + OSM, path, anchors) · Gemini scene output ·
+Panels: live view · agent thought (streamed tokens/reasoning) · map (MapLibre GL JS + OpenFreeMap Liberty, path, anchors) · Gemini scene output ·
 notes + captain's log · memory stats + recent recalls.
 
 ## Configure & run

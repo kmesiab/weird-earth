@@ -1,21 +1,86 @@
-"use strict";
+import { Map, Marker, NavigationControl, Popup } from "https://unpkg.com/maplibre-gl@6.21.0/dist/maplibre-gl.mjs";
+
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const t = (ts) => new Date(ts).toLocaleTimeString();
 
-// ---- map ----
-const map = L.map("map", { zoomControl: true, attributionControl: true }).setView([35.6595, 139.7005], 16);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors", className: "dark-tiles",
-}).addTo(map);
-const path = L.polyline([], { color: "#58a6ff", weight: 3, opacity: 0.85 }).addTo(map);
-let me = null;
-function visit(lat, lng, jump) {
-  if (jump) path.addLatLng([lat, lng]); else path.addLatLng([lat, lng]);
-  L.circleMarker([lat, lng], { radius: 4, color: "#58a6ff", fillColor: "#0d1117", fillOpacity: 1, weight: 2 }).addTo(map);
-  if (!me) me = L.circleMarker([lat, lng], { radius: 7, color: "#ff7eb6", fillColor: "#ff7eb6", fillOpacity: 0.9 }).addTo(map);
-  me.setLatLng([lat, lng]);
-  map.panTo([lat, lng], { animate: true });
+// ---- map (MapLibre + OpenFreeMap Liberty, keyless) ----
+// https://openfreemap.org/quick_start/ — style URL confirmed there.
+const map = new Map({
+  container: "map",
+  style: "https://tiles.openfreemap.org/styles/liberty",
+  center: [139.7005, 35.6595], // lng, lat — Shibuya, same opening view as before
+  zoom: 16,
+});
+map.addControl(new NavigationControl(), "top-left");
+
+const pathCoords = [];
+const crumbs = [];
+const historyPts = [];
+let position = null;
+let mapReady = false;
+
+const fc = (features) => ({ type: "FeatureCollection", features });
+const point = (lng, lat) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [lng, lat] } });
+function pathData() {
+  if (pathCoords.length < 2) return fc([]);
+  return { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: pathCoords } };
+}
+function syncMap() {
+  if (!mapReady) return;
+  map.getSource("path").setData(pathData());
+  map.getSource("crumbs").setData(fc(crumbs));
+  map.getSource("history-pts").setData(fc(historyPts));
+  map.getSource("position").setData(position ? fc([position]) : fc([]));
+}
+
+map.on("load", () => {
+  map.addSource("path", { type: "geojson", data: pathData() });
+  map.addLayer({
+    id: "path", type: "line", source: "path",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#58a6ff", "line-width": 3, "line-opacity": 0.85 },
+  });
+  map.addSource("history-pts", { type: "geojson", data: fc(historyPts) });
+  map.addLayer({
+    id: "history-pts", type: "circle", source: "history-pts",
+    paint: {
+      "circle-radius": 3, "circle-color": "#6e7681", "circle-opacity": 0.6,
+      "circle-stroke-width": 1, "circle-stroke-color": "#6e7681",
+    },
+  });
+  map.addSource("crumbs", { type: "geojson", data: fc(crumbs) });
+  map.addLayer({
+    id: "crumbs", type: "circle", source: "crumbs",
+    paint: { "circle-radius": 4, "circle-color": "#0d1117", "circle-stroke-width": 2, "circle-stroke-color": "#58a6ff" },
+  });
+  map.addSource("position", { type: "geojson", data: fc([]) });
+  map.addLayer({
+    id: "position", type: "circle", source: "position",
+    paint: {
+      "circle-radius": 7, "circle-color": "#ff7eb6", "circle-opacity": 0.9,
+      "circle-stroke-width": 3, "circle-stroke-color": "#ff7eb6",
+    },
+  });
+  mapReady = true;
+  syncMap();
+  map.resize();
+});
+
+// jump is set on search_address teleports. The path still includes those points.
+function visit(lat, lng, _jump) {
+  pathCoords.push([lng, lat]);
+  crumbs.push(point(lng, lat));
+  position = point(lng, lat);
+  syncMap();
+  map.panTo([lng, lat], { animate: true });
+}
+function anchorMarker(d) {
+  const marker = new Marker()
+    .setLngLat([d.lng, d.lat])
+    .setPopup(new Popup().setHTML(`<b>${esc(d.title)}</b><br>${esc((d.sha || "").slice(0, 12))}`))
+    .addTo(map);
+  if (d.title) marker.getElement().title = d.title;
 }
 
 // ---- handlers ----
@@ -39,7 +104,8 @@ const H = {
   },
   visit(d) { visit(d.lat, d.lng, d.jump); },
   history(d) { // prior sessions, from long-term memory
-    for (const v of d.visits || []) L.circleMarker([v.lat, v.lng], { radius: 3, color: "#6e7681", weight: 1, fillOpacity: 0.6 }).addTo(map);
+    for (const v of d.visits || []) historyPts.push(point(v.lng, v.lat));
+    syncMap();
     for (const a of d.anchors || []) H.anchor(a, a.ts);
     for (const n of d.notes || []) H.note(n, n.ts);
   },
@@ -60,7 +126,7 @@ const H = {
     $("notes").prepend(li);
   },
   anchor(d, ts) {
-    L.marker([d.lat, d.lng], { title: d.title }).addTo(map).bindPopup(`<b>${esc(d.title)}</b><br>${esc((d.sha || "").slice(0, 12))}`);
+    anchorMarker(d);
     const li = document.createElement("li");
     const link = d.url && d.url.startsWith("http") ? `<a href="${esc(d.url)}" target="_blank">${esc(d.sha.slice(0, 12))}</a>` : `<span class="mono">${esc((d.sha || "").slice(0, 12))}</span>`;
     li.innerHTML = `<div class="ts">${t(ts)} · ⚓ ${link}</div><b>${esc(d.title)}</b>`;
