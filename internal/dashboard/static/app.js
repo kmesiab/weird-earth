@@ -1,5 +1,3 @@
-import { Map, Marker, NavigationControl, Popup } from "https://unpkg.com/maplibre-gl@6.21.0/dist/maplibre-gl.mjs";
-
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const t = (ts) => new Date(ts).toLocaleTimeString();
@@ -11,6 +9,7 @@ let liveMode = true; // true = showing the most recent frame; false = viewing a 
 
 // ---- map (MapLibre + OpenFreeMap Liberty, keyless) ----
 let map = null;
+let maplibre = null;
 let mapReady = false;
 let historyDirty = false;
 
@@ -202,8 +201,10 @@ function onMapLoad() {
   syncMap();
   map.resize();
 }
-function bootMap() {
+async function bootMap() {
   try {
+    const { Map, Marker, NavigationControl, Popup } = await import("https://unpkg.com/maplibre-gl@6.21.0/dist/maplibre-gl.mjs");
+    maplibre = { Marker, Popup };
     map = new Map({
       container: "map",
       style: "https://tiles.openfreemap.org/styles/liberty",
@@ -212,6 +213,7 @@ function bootMap() {
     });
     map.addControl(new NavigationControl(), "top-left");
     map.on("load", onMapLoad);
+    map.on("error", (err) => { console.error("map error", err); mapUnavailable(); });
   } catch (err) {
     console.error(err);
     mapUnavailable();
@@ -228,11 +230,11 @@ function visit(lat, lng, _jump) {
   catch (err) { console.error(err); }
 }
 function anchorMarker(d) {
-  if (!map) return;
+  if (!map || !maplibre) return;
   try {
-    const marker = new Marker()
+    const marker = new maplibre.Marker()
       .setLngLat([d.lng, d.lat])
-      .setPopup(new Popup().setHTML(`<b>${esc(d.title)}</b><br>${esc((d.sha || "").slice(0, 12))}`))
+      .setPopup(new maplibre.Popup().setHTML(`<b>${esc(d.title)}</b><br>${esc((d.sha || "").slice(0, 12))}`))
       .addTo(map);
     if (d.title) marker.getElement().title = d.title;
   } catch (err) {
@@ -380,7 +382,5 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
-try { bootMap(); } catch (err) { console.error("map boot failed", err); mapUnavailable(); }
-
-// If the map dies asynchronously (e.g. no WebGL2), keep the rest of the console live.
-if (map) map.on("error", (err) => { console.error("map error", err); mapUnavailable(); });
+// Keep map loading independent so a CDN/import failure cannot disable live frames.
+bootMap();
