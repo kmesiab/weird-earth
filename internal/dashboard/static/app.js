@@ -22,8 +22,6 @@ const thoughts = [];       // {turn, text, ts, camera}
 let selectedTurn = null;
 let liveText = "";
 let building = false;
-const renderedTurns = new Set();
-let userScrolled = false;
 
 function scrollAtBottom() {
   const el = $("thought-timeline");
@@ -40,7 +38,6 @@ function appendThoughtEntry(e) {
   div.innerHTML = `<div class="entry-meta"><span class="turn">t${e.turn}</span><span class="ts dim">${ts}</span><span class="pose dim">${pose}</span></div><div class="entry-text">${esc(e.text)}</div>`;
   div.onclick = () => showTurn(e.turn);
   el.appendChild(div);
-  renderedTurns.add(e.turn);
   // auto-scroll to bottom for new thoughts unless the user is reading back
   if (scrollAtBottom()) el.scrollTop = el.scrollHeight;
 }
@@ -48,23 +45,33 @@ function appendThoughtEntry(e) {
 function renderTimeline() {
   const el = $("thought-timeline");
   el.replaceChildren();
-  renderedTurns.clear();
   // oldest first so newest sits at the bottom of the scroll feed
   for (const e of thoughts) appendThoughtEntry(e);
   el.scrollTop = el.scrollHeight;
 }
 
-function showTurn(turn) {
+function loadFrame(turn) {
   const img = $("frame");
   const data = framesByTurn[turn];
-  if (data) {
-    img.classList.remove("fade-in");
-    void img.offsetWidth; // reflow to retrigger transition
-    img.src = "data:image/jpeg;base64," + data;
-    img.classList.add("fade-in");
-    img.style.display = "block";
-    $("frame-empty").style.display = "none";
+  img.onerror = null;
+  img.onload = null;
+  if (!data) {
+    img.style.display = "none";
+    $("frame-empty").style.display = "block";
+    return;
   }
+  img.onerror = () => {
+    img.style.display = "none";
+    $("frame-empty").style.display = "block";
+    $("frame-empty").textContent = "frame unavailable";
+  };
+  img.src = "data:image/jpeg;base64," + data;
+  img.style.display = "block";
+  $("frame-empty").style.display = "none";
+}
+
+function showTurn(turn) {
+  loadFrame(turn);
   const entry = thoughts.find((e) => e.turn === turn);
   if (entry && entry.camera) {
     const c = entry.camera;
@@ -72,7 +79,6 @@ function showTurn(turn) {
     $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
   }
   selectedTurn = turn;
-  userScrolled = true;
   document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => {
     el.classList.toggle("active", parseInt(el.dataset.turn, 10) === turn);
     if (parseInt(el.dataset.turn, 10) === turn) el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -180,7 +186,7 @@ const H = {
   camera(d) { $("pose").textContent = `${d.Pano} · ${d.Lat.toFixed(5)}, ${d.Lng.toFixed(5)} · hdg ${d.Heading.toFixed(0)}° · pitch ${d.Pitch.toFixed(0)}° · fov ${d.FOV.toFixed(0)}°`; },
   frame(d) {
     framesByTurn[d.turn] = d.image;
-    const img = $("frame"); img.classList.remove("fade-in"); void img.offsetWidth; img.src = "data:image/jpeg;base64," + d.image; img.classList.add("fade-in"); img.style.display = "block"; $("frame-empty").style.display = "none";
+    loadFrame(d.turn);
     const c = d.camera; $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""}`;
     H.camera(c);
     selectedTurn = null;
