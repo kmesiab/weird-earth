@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/kmesiab/weird-earth/internal/captainslog"
@@ -23,7 +24,6 @@ import (
 	"github.com/kmesiab/weird-earth/internal/llm"
 	"github.com/kmesiab/weird-earth/internal/loop"
 	"github.com/kmesiab/weird-earth/internal/memory"
-	"github.com/kmesiab/weird-earth/internal/mock"
 	"github.com/kmesiab/weird-earth/internal/streetview"
 	"github.com/kmesiab/weird-earth/internal/vision"
 )
@@ -42,9 +42,14 @@ func dispatch() error {
 
 func run(ctx context.Context, argv []string) error {
 	fl := flag.NewFlagSet("weird-earth", flag.ExitOnError)
-	mode := fl.String("mode", "auto", "auto | live | mock (mock serves Street View from ./fixtures)")
+	mode := fl.String("mode", "live", "live (requires GOOGLE_MAPS_API_KEY)")
 	driver := fl.String("driver", "llm", "llm (model drives)")
-	turns := fl.Int("turns", 20, "max turns for -driver llm")
+	turns := 20
+	if v := os.Getenv("WEIRD_TURNS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			turns = n
+		}
+	}
 	seed := fl.String("seed", "Shibuya Scramble Crossing, Tokyo", "starting address")
 	dbPath := fl.String("db", "/workspace/weird-earth/memory.db", "sqlite-vec memory DB")
 	dataDir := fl.String("data", "/workspace/weird-earth", "frames, journal, local log")
@@ -67,27 +72,11 @@ func run(ctx context.Context, argv []string) error {
 	cfg.FrameDir = filepath.Join(*dataDir, "frames")
 
 	mapsKey := os.Getenv("GOOGLE_MAPS_API_KEY")
-	if *mode == "auto" {
-		*mode = "mock"
-		if mapsKey != "" {
-			*mode = "live"
-		}
+	if mapsKey == "" {
+		return errors.New("GOOGLE_MAPS_API_KEY is required (Street View Static API + Map Tiles API + Geocoding API enabled)")
 	}
 	httpc := &http.Client{Timeout: 20 * time.Second}
-	var geo loop.Geocoder
-	switch *mode {
-	case "live":
-		if mapsKey == "" {
-			return errors.New("-mode live needs GOOGLE_MAPS_API_KEY (Street View Static API + Map Tiles API + Geocoding API enabled)")
-		}
-		geo = geocode.Fallback{geocode.Google{Key: mapsKey, HTTP: httpc}, geocode.Nominatim{UserAgent: "weird-earth/0.1", HTTP: httpc}}
-	case "mock":
-		mapsKey = "MOCK_KEY"
-		httpc = &http.Client{Transport: &mock.Transport{PhotoDir: "fixtures/photos"}}
-		geo = geocode.Google{Key: mapsKey, HTTP: httpc}
-	default:
-		return fmt.Errorf("unknown -mode %q", *mode)
-	}
+	geo := geocode.Fallback{geocode.Google{Key: mapsKey, HTTP: httpc}, geocode.Nominatim{UserAgent: "weird-earth/0.1", HTTP: httpc}}
 	sv := streetview.New(mapsKey, httpc)
 
 	var vis loop.Vision = vision.StubPerceiver{}
@@ -140,7 +129,7 @@ func run(ctx context.Context, argv []string) error {
 		}
 		// Seed the position first so the digest is about where we start.
 		h.Step(ctx, loop.SearchAddress, map[string]string{"query": *seed})
-		d = loop.LLMDriver{C: or, Model: *driverModel, MaxTurns: *turns, Images: 2}
+		d = loop.LLMDriver{C: or, Model: *driverModel, MaxTurns: turns, Images: 2}
 	default:
 		return fmt.Errorf("unknown -driver %q", *driver)
 	}
