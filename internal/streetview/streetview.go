@@ -39,7 +39,6 @@ type Link struct {
 // Client talks to Google. HTTP is injectable so a fixture RoundTripper can stand in for Google.
 type Client struct {
 	Key       string
-	Secret    string // optional URL-signing secret (adds &signature=)
 	HTTP      *http.Client
 	ImageSize string
 
@@ -68,11 +67,6 @@ func (c *Client) get(ctx context.Context, base string, q url.Values) (reply, err
 	u, err := url.Parse(base + "?" + q.Encode())
 	if err != nil {
 		return reply{}, err
-	}
-	if c.Secret != "" && u.Host == "maps.googleapis.com" {
-		if err := Sign(u, c.Secret); err != nil {
-			return reply{}, err
-		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

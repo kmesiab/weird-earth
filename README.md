@@ -5,7 +5,7 @@
 An LLM wanders Google Street View with no destination, looking for **strange, curious, or unusual things**.
 It perceives only through pictures it takes, moves with a handful of simple verbs, remembers where it has been and what
 it has seen, and when something is genuinely odd it **drops anchor**: the frame and a written observation are committed
-as a dated post to the captain's-log in this repo. A live dashboard shows what it sees and thinks.
+as a dated post to a local captain's log. A live dashboard shows what it sees and thinks.
 
 This is the Street View port of the "human harness" robot-body experiment: same idea (a mind with a tiny action
 vocabulary and no direct world access), but the body is a Street View camera and the backend executes the verbs.
@@ -31,9 +31,9 @@ After each picture the model decides: drop anchor, take a note, or drive on. The
 | `pan_up` / `pan_down` | pitch ± `PitchStep` (default **30°**, clamp −90..90) | none |
 | `zoom_in` / `zoom_out` | fov ∓ `FOVStep` (default **20°**, clamp 20..120; smaller = zoomed in) | none |
 | `go_forward` | take the road link with the smallest angular difference to the heading (≤ 67.5°); set pano, refresh lat/lng, keep heading/pitch/fov | Map Tiles API `POST /v1/createSession {"mapType":"streetview"}` → `GET /v1/streetview/metadata?session&key&panoId` (`links[]`). Fallback if Tiles is unavailable: probe Static metadata 12/25/45 m ahead |
-| `take_picture` | capture → disk → one Gemini pass → embed → memory | `GET maps.googleapis.com/maps/api/streetview?size=640x640&pano&heading&pitch&fov&key[&signature]` |
+| `take_picture` | capture → disk → one Gemini pass → embed → memory | `GET maps.googleapis.com/maps/api/streetview?size=640x640&pano&heading&pitch&fov&key` |
 | `search_address {query}` | geocode, then snap to nearest pano | Geocoding API (fallback Nominatim) → Static metadata `?location=lat,lng&radius=50` (the metadata endpoint *is* the pano resolver) |
-| `drop_anchor {title, observation}` | picture (reuses the active one) → dedup check → captain's-log commit | GitHub `PUT /repos/kmesiab/weird-earth/contents/...` |
+| `drop_anchor {title, observation}` | picture (reuses the active one) → dedup check → captain's-log commit | local git |
 | `take_notes {note}` | scratchpad: append to `journal.md`, bind to scene memory, buffer for the next log entry | none |
 | `recall {query}` | memory search, no camera change | sqlite-vec kNN + entity match + proximity |
 
@@ -74,11 +74,8 @@ Tables: `sessions, visits, scenes(… objects JSON, note …), scene_vec (vec0 f
 ## Captain's log
 
 Each anchor becomes `log/YYYY/MM/<utc-stamp>-<slug>.md` + `.jpg`: position, heading, a pano link, why it stopped,
-the Gemini description, the proper nouns, the objects, weather and region, and any field notes. Before creating or
-writing anything, the GitHub sink checks that the token's `GET /user` is **kmesiab** (type User). It creates the repo
-only through `POST /user/repos` (never an org), public, with default branch **main**, and it refuses if the repo is
-owned by someone else or an organization. An existing repo is used as-is (public or private).
-With no token it commits to a local git repo instead (`/workspace/weird-earth/captains-log`).
+the Gemini description, the proper nouns, the objects, weather and region, and any field notes. The entry is committed
+to a local git repo (`/workspace/weird-earth/captains-log`, or `<data>/captains-log` when `-data` is set).
 
 ## Dashboard
 
@@ -98,29 +95,29 @@ The panel draws the walked path, visit points, and anchor markers. MapLibre 6 ne
 
 OpenFreeMap Liberty tiles, northern Iceland (Akureyri / Húsavík). The blue line is the walked path, the dots along it are breadcrumbs, the pink marker is the current position, and the teal pins are anchors.
 
-## Configure & run
+## Quickstart
 
-Copy [`.env.example`](.env.example) to a gitignored `.env`, fill in values, and export them (`set -a && source .env && set +a`). The binary reads secrets only from the process environment at runtime — it does not load `.env` itself.
+1. In the Google Cloud Console API Library, enable exactly three APIs: **Street View Static API**, **Map Tiles API**, and **Geocoding API**. No other Google API is needed. There is no separate "Street View Metadata API" — panorama metadata comes from the Street View Static API and the Map Tiles API.
+2. Under **Credentials > Create Credentials > API key**, create one API key. That single value is `GOOGLE_MAPS_API_KEY`.
+3. Add your OpenRouter key as `OPENROUTER_API_KEY`.
+4. Copy [`.env.example`](.env.example) to `.env`, fill in the two keys, then start the stack:
 
 ```bash
-sudo apt-get install -y libsqlite3-dev          # header for the sqlite-vec cgo build
-export OPENROUTER_API_KEY=…                     # vision (google/gemini-3.5-flash), embeddings, LLM driver
-export GOOGLE_MAPS_API_KEY=…                    # enable: Street View Static API, Map Tiles API, Geocoding API
-export GOOGLE_MAPS_SIGNING_SECRET=…             # optional URL signing
-export GITHUB_TOKEN=…                           # kmesiab; classic `repo` or fine-grained Contents RW
-make check                                      # gofmt, vet, staticcheck, golangci-lint, test -race, build
-./bin/weird-earth -driver llm -turns 30         # live Street View, model drives
-./bin/weird-earth -mode mock -driver script     # offline fixture + scripted demo (still uses real Gemini if keyed)
-./bin/weird-earth publish                       # push this source tree to kmesiab/weird-earth (one commit)
+cp .env.example .env
+docker compose up
 ```
 
-Flags: `-turn-step -pitch-step -fov-step -vision-model -embed-model -driver-model -db -data -seed -log auto|github|local -hold`.
+The Maps URL-signing secret is unnecessary and has been removed. No GitHub token is needed: the captain's log writes to a local git repo under the data volume (`/data/captains-log`).
+
+The binary reads those two keys only from the process environment. Compose loads them from `.env`; a local binary does not load `.env` itself (`set -a && source .env && set +a`).
+
+Flags: `-turn-step -pitch-step -fov-step -vision-model -embed-model -driver-model -db -data -seed -log local -hold`.
 
 `-hold` keeps the dashboard listening after the exploration loop returns. On a loop error the process logs `session ended with error`, leaves the dashboard up for the whole hold window so the failed run can be inspected, then exits with that error. A clean session logs the anchor count and memory stats, holds the same way, and exits 0. The default is `-hold 0`: the process returns immediately and the dashboard comes down with it. An interrupt during the hold ends the wait early. Docker passes `-hold 8760h`.
 
 Build the binary you run from merged `main`: clone the repo or check out `main`, then `go build` (or `make build`). A hand-patched working tree is not the copy to leave running. A clone initialized with SHA-256 objects cannot fetch this repo — GitHub serves SHA-1 — so that checkout is recovered with a fresh clone of `main`.
 
-Without `OPENROUTER_API_KEY` the harness falls back to a stub perceiver and a hashing embedder, so the whole loop still runs.
+Without `OPENROUTER_API_KEY`, vision and embeddings fall back to a stub perceiver and a hashing embedder. The default `-driver llm` does not start without that key.
 
 ## Docker
 
@@ -128,7 +125,7 @@ Multi-stage build. `golang:1.27` compiles the cgo binary (`mattn/go-sqlite3` + s
 
 No secrets are baked into the image. `.dockerignore` keeps `.env`, key files, database files, `journal.md`, `frames`, and `captains-log` out of the build context. Keys arrive only as environment variables at runtime.
 
-`docker-compose.yml` builds the image, loads a gitignored `.env` (`env_file: .env`; the template is [`.env.example`](.env.example)), publishes `8099:8099`, and sets `restart: unless-stopped`. The named volume `weird-earth-data` is mounted at `/data`. The process starts with `-db /data/memory.db -data /data -hold 8760h`. The volume holds the SQLite store (`memory.db` plus the `-wal` and `-shm` sidecars), `journal.md`, captured frames, and the local captain's log (`captains-log`, the git repo used when no GitHub token is set). It survives `docker compose down` and is mounted again on the next `up`.
+`docker-compose.yml` builds the image, loads a gitignored `.env` (`env_file: .env`; the template is [`.env.example`](.env.example)), publishes `8099:8099`, and sets `restart: unless-stopped`. The named volume `weird-earth-data` is mounted at `/data`. The process starts with `-db /data/memory.db -data /data -hold 8760h`. The volume holds the SQLite store (`memory.db` plus the `-wal` and `-shm` sidecars), `journal.md`, captured frames, and the local captain's log (`captains-log`, a git repo). It survives `docker compose down` and is mounted again on the next `up`.
 
 ```bash
 cp .env.example .env    # fill in GOOGLE_MAPS_API_KEY and OPENROUTER_API_KEY
@@ -151,5 +148,5 @@ As of Dec 6, 2026. OpenRouter cumulative usage is about $1.67, under a $10 weekl
 
 Google Maps Platform terms restrict caching Street View imagery and using Maps content for ML/"machine
 interpretation". This is a personal experiment. Keep the copyright line that each entry shows. Live-mode frames
-committed to this public repo are a redistribution question under those terms; the bundled mock fixtures are
+are a redistribution question under those terms; the bundled mock fixtures are
 CC0 Wikimedia Commons photos and are fine to ship.

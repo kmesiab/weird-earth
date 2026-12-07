@@ -59,5 +59,5 @@ type Memory interface {
 	Stats() map[string]int
 }
 
-// CaptainsLog persists anchor entries (GitHub repo or local git).
+// CaptainsLog persists anchor entries to a local git repository.
 type CaptainsLog = captainslog.Logger
