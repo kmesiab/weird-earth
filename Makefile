@@ -1,4 +1,4 @@
-.PHONY: build test lint check demo
+.PHONY: build test lint check
 build:
 	go build -o bin/weird-earth .
 test:
@@ -9,5 +9,3 @@ lint:
 	staticcheck ./...
 	golangci-lint run ./...
 check: lint test build
-demo: build
-	./bin/weird-earth -mode mock -driver script

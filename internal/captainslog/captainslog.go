@@ -1,6 +1,5 @@
 // Package captainslog writes the human-readable captain's log: one dated markdown
-// post + screenshot per dropped anchor, committed to the GitHub repo
-// kmesiab/weird-earth (or to a local git repo when no GitHub token is configured).
+// post + screenshot per dropped anchor, committed to a local git repository.
 package captainslog
 
 import (
@@ -37,7 +36,7 @@ type Entry struct {
 // Result identifies the commit that landed.
 type Result struct {
 	SHA string
-	URL string // commit URL (GitHub) or local path
+	URL string // local path of the committed post
 }
 
 type Logger interface {

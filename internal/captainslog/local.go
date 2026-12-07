@@ -9,8 +9,7 @@ import (
 	"strings"
 )
 
-// LocalGit commits entries to a local git repository. Used when no GitHub token is
-// configured; `git push` it to kmesiab/weird-earth later and history is preserved.
+// LocalGit commits entries to a local git repository.
 type LocalGit struct{ Dir string }
 
 func (l LocalGit) Where() string { return l.Dir }

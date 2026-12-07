@@ -111,7 +111,7 @@ type ScriptStep struct {
 	Show    bool // print the full observation
 }
 
-// ScriptedDriver replays fixed steps (deterministic demo / tests).
+// ScriptedDriver replays fixed steps (tests).
 type ScriptedDriver struct {
 	Steps  []ScriptStep
 	Report func(step ScriptStep, obs Observation)
