@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math/rand"
 	"net/http"
 	"os"
 	"os/signal"
@@ -50,7 +51,7 @@ func run(ctx context.Context, argv []string) error {
 			turns = n
 		}
 	}
-	seed := fl.String("seed", "Shibuya Scramble Crossing, Tokyo", "starting address")
+	seed := fl.String("seed", "", "starting address (random when unset)")
 	dbPath := fl.String("db", "/workspace/weird-earth/memory.db", "sqlite-vec memory DB")
 	dataDir := fl.String("data", "/workspace/weird-earth", "frames, journal, local log")
 	visionModel := fl.String("vision-model", "google/gemini-3.5-flash", "OpenRouter vision model (single structured pass)")
@@ -65,6 +66,11 @@ func run(ctx context.Context, argv []string) error {
 	fl.Float64Var(&cfg.PitchStep, "pitch-step", cfg.PitchStep, "degrees per pan")
 	fl.Float64Var(&cfg.FOVStep, "fov-step", cfg.FOVStep, "degrees per zoom")
 	_ = fl.Parse(argv)
+	seedVal := *seed
+	if seedVal == "" {
+		seedVal = randomSeed()
+	}
+	log.Printf("starting at %q", seedVal)
 	if *logSink != "local" {
 		return fmt.Errorf("unknown -log %q", *logSink)
 	}
@@ -95,7 +101,7 @@ func run(ctx context.Context, argv []string) error {
 		return err
 	}
 	defer mem.Close()
-	if err := mem.StartSession(*seed, *mode); err != nil {
+	if err := mem.StartSession(seedVal, *mode); err != nil {
 		return err
 	}
 
@@ -128,7 +134,7 @@ func run(ctx context.Context, argv []string) error {
 			return errors.New("-driver llm needs OPENROUTER_API_KEY")
 		}
 		// Seed the position first so the digest is about where we start.
-		h.Step(ctx, loop.SearchAddress, map[string]string{"query": *seed})
+		h.Step(ctx, loop.SearchAddress, map[string]string{"query": seedVal})
 		d = loop.LLMDriver{C: or, Model: *driverModel, MaxTurns: turns, Images: 2}
 	default:
 		return fmt.Errorf("unknown -driver %q", *driver)
@@ -149,4 +155,27 @@ func run(ctx context.Context, argv []string) error {
 		}
 	}
 	return runErr
+}
+
+var seedLocations = []string{
+	"Reykjavik, Iceland",
+	"Cape Town, South Africa",
+	"Marrakech, Morocco",
+	"Buenos Aires, Argentina",
+	"Queenstown, New Zealand",
+	"Vancouver, Canada",
+	"Lisbon, Portugal",
+	"Ushuaia, Argentina",
+	"Nuuk, Greenland",
+	"Hobart, Tasmania",
+	"Edinburgh, Scotland",
+	"Valparaiso, Chile",
+	"Kyoto, Japan",
+	"Petra, Jordan",
+	"Cusco, Peru",
+}
+
+func randomSeed() string {
+	r := rand.New(rand.NewSource(time.Now().UnixNano()))
+	return seedLocations[r.Intn(len(seedLocations))]
 }
