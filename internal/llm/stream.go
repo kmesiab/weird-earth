@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -38,7 +37,7 @@ func (c *Client) ChatStream(ctx context.Context, req ChatRequest, onDelta, onRea
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return Message{}, fmt.Errorf("chat stream HTTP %d: %.300s", resp.StatusCode, b)
+		return Message{}, &HTTPError{Path: "chat stream", StatusCode: resp.StatusCode, Body: string(b), RetryAfterHeader: resp.Header.Get("Retry-After")}
 	}
 	var content strings.Builder
 	calls := map[int]*ToolCall{}

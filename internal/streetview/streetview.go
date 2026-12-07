@@ -58,10 +58,27 @@ func New(key string, httpClient *http.Client) *Client {
 
 // reply is a fully-read HTTP response.
 type reply struct {
-	status int
-	ctype  string
-	body   []byte
+	status     int
+	ctype      string
+	body       []byte
+	retryAfter string
 }
+
+type HTTPError struct {
+	StatusCode       int
+	Body             string
+	RetryAfterHeader string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("static image HTTP %d: %.200s", e.StatusCode, e.Body)
+}
+
+func (e *HTTPError) Retryable() bool {
+	return e.StatusCode == http.StatusRequestTimeout || e.StatusCode == http.StatusTooManyRequests || e.StatusCode >= 500 && e.StatusCode <= 599
+}
+
+func (e *HTTPError) RetryAfter() string { return e.RetryAfterHeader }
 
 func (c *Client) get(ctx context.Context, base string, q url.Values) (reply, error) {
 	u, err := url.Parse(base + "?" + q.Encode())
@@ -78,7 +95,7 @@ func (c *Client) get(ctx context.Context, base string, q url.Values) (reply, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
-	return reply{resp.StatusCode, resp.Header.Get("Content-Type"), body}, err
+	return reply{resp.StatusCode, resp.Header.Get("Content-Type"), body, resp.Header.Get("Retry-After")}, err
 }
 
 // Resolve maps an address, "lat,lng", or pano ID to a panorama via the free metadata endpoint.
@@ -122,7 +139,7 @@ func (c *Client) Image(ctx context.Context, panoID string, heading, pitch, fov f
 		return nil, err
 	}
 	if r.status != http.StatusOK || !strings.HasPrefix(r.ctype, "image/") {
-		return nil, fmt.Errorf("static image HTTP %d: %.200s", r.status, r.body)
+		return nil, &HTTPError{StatusCode: r.status, Body: string(r.body), RetryAfterHeader: r.retryAfter}
 	}
 	return r.body, nil
 }
