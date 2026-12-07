@@ -54,7 +54,7 @@ playwright-cli close
 
 - Status pill turns green ("live") after SSE connects.
 - The live view frame populates with a base64 JPEG.
-- The Agent thought panel streams reasoning and populates the scrollable timeline.
+- The explorer's field-note panel streams public explanations and populates the journey timeline; private reasoning tokens are not exposed.
 - Clicking a thought entry re-syncs the frame image and map pose to that moment.
 - `Escape` returns to the live view.
 - The map renders (or gracefully shows "Map unavailable" without breaking other panels).
