@@ -252,6 +252,7 @@ function onMapLoad() {
   if (historyPts.length) historyDirty = true;
   syncMap();
   map.resize();
+  if (position) map.jumpTo({ center: position.geometry.coordinates });
 }
 async function bootMap() {
   try {
@@ -272,13 +273,16 @@ async function bootMap() {
   }
 }
 
-function visit(lat, lng, _jump) {
+function visit(lat, lng, jump) {
   pathCoords.push([lng, lat]);
   crumbs.push(point(lng, lat));
   position = point(lng, lat);
   syncMap();
-  if (!map) return;
-  try { map.panTo([lng, lat], { animate: true }); }
+  if (!mapReady || !map) return;
+  try {
+    if (jump) map.jumpTo({ center: [lng, lat] });
+    else map.panTo([lng, lat], { animate: true });
+  }
   catch (err) { console.error(err); }
 }
 function anchorMarker(d) {
