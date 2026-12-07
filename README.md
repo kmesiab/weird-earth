@@ -2,6 +2,8 @@
 
 An LLM wanders Google Street View looking for strange, curious, or unusual things. It takes pictures, moves between panoramas, remembers what it has seen, and drops anchor (commits a frame + observation) when something is odd. A live dashboard at `http://localhost:8099/dashboard` shows what it sees and thinks.
 
+<img alt="The weird-earth captain's console during a session: Live view, Agent thought, Map, Scene output, Notes feed, and Memory." src="docs/images/dashboard-full.png" width="960">
+
 ## Quickstart (Docker)
 
 1. Enable three Google Cloud APIs: **Street View Static API**, **Map Tiles API**, and **Geocoding API**. Create one API key — that's `GOOGLE_MAPS_API_KEY`.
@@ -34,6 +36,10 @@ The session starts at a random location by default. Override with `-seed "<place
 ## Dashboard
 
 Open http://localhost:8099/dashboard. The Agent thought panel streams the model's live reasoning and keeps a scrollable timeline of every finished thought (oldest at top, newest at bottom). Click any thought to re-sync the live view and map to the frame and pose the agent was seeing at that moment. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each thought so you can read it before the agent moves on.
+
+<img alt="Live view panel showing the Street View photo, captioned with the pano id, heading, pitch, field of view, and photographer credit." src="docs/images/live-view-panel.png" width="720">
+
+<img alt="Map panel showing the walked path, visit points, and anchor markers." src="docs/images/map-panel-closeup.png" width="576">
 
 ## What it does
 
