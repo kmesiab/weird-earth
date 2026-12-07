@@ -27,12 +27,13 @@ Set these in `.env`:
 | `GOOGLE_MAPS_API_KEY` | Google Maps Platform key (required) |
 | `OPENROUTER_API_KEY` | OpenRouter key for vision, embeddings, and the LLM driver (required) |
 | `WEIRD_TURNS` | Max moves per session (default 20) |
+| `WEIRD_TURN_PAUSE` | Pause after each final agent thought so it's readable on the dashboard (e.g. `2s`). Empty = no pause. |
 
 The session starts at a random location by default. Override with `-seed "<place>"` (e.g. `docker compose up --build` passes no seed; run the binary directly with `-seed`).
 
 ## Dashboard
 
-Open http://localhost:8099/dashboard. The Agent thought panel streams the model's live reasoning and keeps a scrollable timeline of every finished thought. Click any thought to re-sync the live view and map to the frame and pose the agent was seeing at that moment.
+Open http://localhost:8099/dashboard. The Agent thought panel streams the model's live reasoning and keeps a scrollable timeline of every finished thought (oldest at top, newest at bottom). Click any thought to re-sync the live view and map to the frame and pose the agent was seeing at that moment. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each thought so you can read it before the agent moves on.
 
 ## What it does
 

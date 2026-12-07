@@ -51,6 +51,12 @@ func run(ctx context.Context, argv []string) error {
 			turns = n
 		}
 	}
+	var turnPause time.Duration
+	if v := os.Getenv("WEIRD_TURN_PAUSE"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			turnPause = d
+		}
+	}
 	seed := fl.String("seed", "", "starting address (random when unset)")
 	dbPath := fl.String("db", "/workspace/weird-earth/memory.db", "sqlite-vec memory DB")
 	dataDir := fl.String("data", "/workspace/weird-earth", "frames, journal, local log")
@@ -135,7 +141,7 @@ func run(ctx context.Context, argv []string) error {
 		}
 		// Seed the position first so the digest is about where we start.
 		h.Step(ctx, loop.SearchAddress, map[string]string{"query": seedVal})
-		d = loop.LLMDriver{C: or, Model: *driverModel, MaxTurns: turns, Images: 2}
+		d = loop.LLMDriver{C: or, Model: *driverModel, MaxTurns: turns, Images: 2, TurnPause: turnPause}
 	default:
 		return fmt.Errorf("unknown -driver %q", *driver)
 	}
