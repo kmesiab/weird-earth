@@ -63,7 +63,7 @@ func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
 		if strings.TrimSpace(thought) == "" {
 			thought = reasoning.String()
 		}
-		h.Bus.Publish(events.KindThought, map[string]any{"final": true, "text": thought})
+		h.Bus.Publish(events.KindThought, map[string]any{"final": true, "text": thought, "turn": h.turn, "camera": h.Cam})
 		if len(m.ToolCalls) == 0 {
 			msgs = append(msgs, m, llm.Message{Role: "user", Content: "Call exactly one tool."})
 			continue

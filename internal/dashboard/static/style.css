@@ -20,8 +20,16 @@ main { display:grid; gap:12px; padding:12px; grid-template-columns: 1.25fr 1fr 1
 #frame { max-height:100%; max-width:100%; display:none; }
 #frame-empty { position:absolute; }
 .thought { white-space:pre-wrap; font-size:15px; line-height:1.5; min-height:80px; border-left:3px solid var(--pink); padding-left:10px; }
+.thought.live { border-left-color:var(--acc); }
 .thought .cursor { display:inline-block; width:8px; background:var(--pink); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity:0; } }
+.timeline { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; max-height:200px; overflow-y:auto; font-size:13px; }
+.thought-entry { padding:6px 8px; border-bottom:1px solid var(--line); cursor:pointer; }
+.thought-entry:hover { background:#21262d; }
+.thought-entry.active { background:#1f3a5f; border-left:3px solid var(--acc); }
+.thought-entry .entry-meta { display:flex; gap:8px; font-size:11px; color:var(--dim); margin-bottom:3px; }
+.thought-entry .turn { color:var(--acc); font-weight:600; }
+.thought-entry .entry-text { white-space:pre-wrap; color:#c9d1d9; }
 #tool { white-space:pre-wrap; color:#c9d1d9; max-height:170px; overflow:auto; }
 .verb { color:var(--acc); font-weight:600; }
 .scene { border-bottom:1px solid var(--line); padding:6px 0 8px; }
