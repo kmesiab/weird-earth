@@ -135,13 +135,6 @@ function bootMap() {
   }
 }
 
-// ---- SSE (always established, even if the map fails) ----
-const es = new EventSource("/events");
-es.onopen = () => { $("status").textContent = "live"; $("status").className = "pill on"; };
-es.onerror = () => { $("status").textContent = "reconnecting…"; $("status").className = "pill off"; };
-for (const kind of Object.keys(H)) {
-  es.addEventListener(kind, (m) => { const e = JSON.parse(m.data); H[kind](e.data, e.ts); });
-}
 function visit(lat, lng, _jump) {
   pathCoords.push([lng, lat]);
   crumbs.push(point(lng, lat));
@@ -237,6 +230,14 @@ const H = {
     while ($("recalls").children.length > 4) $("recalls").lastChild.remove();
   },
 };
+
+// ---- SSE (always established, even if the map fails) ----
+const es = new EventSource("/events");
+es.onopen = () => { $("status").textContent = "live"; $("status").className = "pill on"; };
+es.onerror = () => { $("status").textContent = "reconnecting…"; $("status").className = "pill off"; };
+for (const kind of Object.keys(H)) {
+  es.addEventListener(kind, (m) => { const e = JSON.parse(m.data); H[kind](e.data, e.ts); });
+}
 
 try { bootMap(); } catch (err) { console.error("map boot failed", err); mapUnavailable(); }
 
