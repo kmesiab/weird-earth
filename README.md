@@ -81,8 +81,12 @@ With no token it commits to a local git repo instead (`/workspace/weird-earth/ca
 ## Dashboard
 
 `http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`.
-Panels: live view · agent thought (streamed tokens/reasoning) · map (MapLibre GL JS + OpenFreeMap Liberty, path, anchors) · Gemini scene output ·
-notes + captain's log · memory stats + recent recalls.
+Panels: live view · agent thought (streamed tokens/reasoning) · map · Gemini scene output · notes + captain's log · memory stats + recent recalls.
+
+The map is [MapLibre GL JS](https://maplibre.org/), loaded pinned from the unpkg CDN (`maplibre-gl@6.21.0`, the ES module and the CSS, no key).
+It renders [OpenFreeMap](https://openfreemap.org/)'s hosted Liberty vector style at `https://tiles.openfreemap.org/styles/liberty`.
+The stack is fully keyless: no registration and no tile-provider key. The Leaflet map and its OSM raster tiles are gone.
+The panel draws the walked path, visit points, and anchor markers. MapLibre 6 needs WebGL2; without it the map panel says so and the other panels keep running on the same SSE stream.
 
 ## Configure & run
 
@@ -102,22 +106,36 @@ make check                                      # gofmt, vet, staticcheck, golan
 
 Flags: `-turn-step -pitch-step -fov-step -vision-model -embed-model -driver-model -db -data -seed -log auto|github|local -hold`.
 
+`-hold` keeps the dashboard listening after the exploration loop returns. On a loop error the process logs `session ended with error`, leaves the dashboard up for the whole hold window so the failed run can be inspected, then exits with that error. A clean session logs the anchor count and memory stats, holds the same way, and exits 0. The default is `-hold 0`: the process returns immediately and the dashboard comes down with it. An interrupt during the hold ends the wait early. Docker passes `-hold 8760h`.
+
+Build the binary you run from merged `main`: clone the repo or check out `main`, then `go build` (or `make build`). A hand-patched working tree is not the copy to leave running. A clone initialized with SHA-256 objects cannot fetch this repo — GitHub serves SHA-1 — so that checkout is recovered with a fresh clone of `main`.
+
 Without `OPENROUTER_API_KEY` the harness falls back to a stub perceiver and a hashing embedder, so the whole loop still runs.
 
 ## Docker
 
-The image builds the harness with `golang:1.27` (cgo, for sqlite-vec) and runs it on `gcr.io/distroless/base-debian12` as the non-root user. Dashboard files are embedded in the binary. Keys are read only from the environment at runtime; copy [`.env.example`](.env.example) to a gitignored `.env` and fill them in. Compose loads that file with `env_file: .env`.
+Multi-stage build. `golang:1.27` compiles the cgo binary (`mattn/go-sqlite3` + sqlite-vec). The runtime image is `gcr.io/distroless/base-debian12:nonroot`, so the process runs as non-root and listens on port 8099. Dashboard assets stay embedded in the binary. Distroless has no package manager, so `git` — the binary, its templates, and the two libraries it needs beyond glibc — is copied in from a `debian:bookworm-slim` stage for the local captain's log.
+
+No secrets are baked into the image. `.dockerignore` keeps `.env`, key files, database files, `journal.md`, `frames`, and `captains-log` out of the build context. Keys arrive only as environment variables at runtime.
+
+`docker-compose.yml` builds the image, loads a gitignored `.env` (`env_file: .env`; the template is [`.env.example`](.env.example)), publishes `8099:8099`, and sets `restart: unless-stopped`. The named volume `weird-earth-data` is mounted at `/data`. The process starts with `-db /data/memory.db -data /data -hold 8760h`. The volume holds the SQLite store (`memory.db` plus the `-wal` and `-shm` sidecars), `journal.md`, captured frames, and the local captain's log (`captains-log`, the git repo used when no GitHub token is set). It survives `docker compose down` and is mounted again on the next `up`.
 
 ```bash
-cp .env.example .env
+cp .env.example .env    # fill in GOOGLE_MAPS_API_KEY and OPENROUTER_API_KEY
 docker compose up --build
 ```
 
-The dashboard is then at http://localhost:8099/dashboard. After the session finishes, the process keeps the dashboard listening (`-hold 8760h`).
+The dashboard is then at http://localhost:8099/dashboard. `-hold 8760h` applies on a clean session and on a loop error: the dashboard stays up for the hold, and the process still exits with the real error code when the hold ends.
 
 Live Street View needs `GOOGLE_MAPS_API_KEY` in `.env`. With that variable unset, `-mode auto` uses the offline mock, which reads `./fixtures/photos`; those fixtures are not copied into the image.
 
-The named volume `weird-earth-data` is mounted at `/data`, and the process is started with `-db /data/memory.db -data /data`. That directory holds the SQLite vector store (`/data/memory.db`, plus the `-wal` and `-shm` sidecars), the journal (`/data/journal.md`), captured frames (`/data/frames`), and the local captain's log (`/data/captains-log`, a git repo used when no GitHub token is set). The volume survives `docker compose down` and `docker compose up`.
+## Deploy
+
+A small always-on host is an AWS Lightsail 2 GB bundle (`small_3_0`: 2 vCPU / 2 GB, about $12/month), Ubuntu, in `us-west-2`. Clone `main` on the instance, copy `.env.example` to `.env`, and run `docker compose up -d`. Open the instance firewall for TCP 8099. The dashboard is then at `http://<public-ip>:8099/dashboard`, with no tunnel.
+
+## API cost
+
+As of Dec 6, 2026. OpenRouter cumulative usage is about $1.67, under a $10 weekly cap. The vision and driver model is `google/gemini-3.5-flash`. Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
 
 ## Terms
 
