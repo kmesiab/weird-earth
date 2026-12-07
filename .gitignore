@@ -25,3 +25,7 @@ id_ed25519
 /captains-log/
 /screenshots-dashboard/
 /demo-run*.log
+# Playwright CLI output (may contain credentials)
+.playwright-cli/
+.agents/
+.playwright/
