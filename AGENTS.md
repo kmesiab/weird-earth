@@ -23,6 +23,13 @@ These instructions apply to all work in this repository.
 - Verify dashboard/browser changes with the Playwright MCP workflow. In this repository, `playwright-cli` is the terminal interface for Playwright MCP commands; use the commands documented by the Playwright skill. Check actual DOM/image state, console errors, and network failures rather than relying on a page load or screenshot alone.
 - Run the relevant automated tests and checks in addition to browser verification. Report pass/fail/blocked per check; never call an unrun or blocked test a pass.
 
+## Verification before calling work done
+
+- Always run `go build ./...`, `go vet ./...`, and `go test ./...` after making code changes; all must pass.
+- If the change touches user-facing behavior (CLI flags, dashboard, vision, model routing), run the application locally and verify end-to-end: start the server, exercise the affected path, and confirm it works as expected.
+- Never claim verification succeeded if a test, build, or runtime check was not actually run or was blocked.
+- If a real-world test (paid API calls, live exploration) is required, confirm the user has authorized it before running; prefer isolated test data and mock services.
+
 ## Pull requests
 
 - All repository changes must be delivered in a PR against `main`; do not commit directly to `main` or merge a PR unless explicitly asked.
