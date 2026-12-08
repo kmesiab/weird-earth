@@ -60,7 +60,7 @@ func run(ctx context.Context, argv []string) error {
 	seed := fl.String("seed", "", "starting address (random when unset)")
 	dbPath := fl.String("db", "/workspace/weird-earth/memory.db", "sqlite-vec memory DB")
 	dataDir := fl.String("data", "/workspace/weird-earth", "frames and journal")
-	visionModel := fl.String("vision-model", "deepseek/deepseek-v4.1-flash-1017", "OpenRouter vision model (single structured pass)")
+	visionModel := fl.String("vision-model", "qwen/qwen3.7-flash", "OpenRouter vision model (single structured pass)")
 	visionMaxTokens := fl.Int("vision-max-tokens", 4096, "maximum vision response tokens, including any hidden model reasoning")
 	embedModel := fl.String("embed-model", "openai/text-embedding-3-small", "OpenRouter embedding model")
 	embedDim := fl.Int("embed-dim", 1536, "embedding dimension")
