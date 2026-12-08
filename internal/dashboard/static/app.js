@@ -26,6 +26,7 @@ const journey = [];        // {type: thought|visit|note|anchor, ts, ...} chronol
 const logs = [];           // anchor entries for the Captain's log tab, newest first
 let selectedTurn = null;
 let liveText = "";
+let reasoningText = "";
 let building = false;
 
 function sessionElapsed() {
@@ -336,6 +337,15 @@ const H = {
         $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (live)`;
         $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
       }
+    }
+  },
+  reasoning(d, ts) {
+    const live = $("reasoning-live");
+    const wrap = $("reasoning-wrap");
+    if (d.start) { reasoningText = ""; live.textContent = ""; wrap.open = true; }
+    if (d.delta) { reasoningText += d.delta; live.textContent = reasoningText; }
+    if (d.final) {
+      live.textContent = reasoningText || "(no reasoning)";
     }
   },
   tool(d, ts) {
