@@ -64,7 +64,7 @@ The captain's log is stored only in SQLite. Each `anchors` row stores its title,
 
 ## Dashboard
 
-`http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Tabs: Live (current frame, public field note, map, latest scene, memory) · Journey (searchable field notes, actions, visits, notes, and anchors) · Summary (searchable captain's-log entries).
+`http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Tabs: Live (current frame, public field note, scrollable transcript of every note this session, map, latest scene, memory) · Journey (searchable field notes, actions, visits, notes, and anchors) · Summary (searchable captain's-log entries).
 
 ![Live dashboard with a public field note](docs/images/dashboard-public-field-note.png)
 
@@ -76,7 +76,11 @@ The screenshots below use fixture data to show the redesigned tabs:
 
 ![Captain's log summary](docs/images/dashboard-summary-redesign.png)
 
-The **Live** tab streams the current public field note and frame. **Journey** is a searchable timeline of field notes, moves, notes, tool calls, and log entries; selecting a field note returns to its frame and map location. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each field note so you can read it before the agent moves on.
+The **Live** tab streams the current public field note and frame, and appends each finished note to a scrollable transcript so earlier captions stay readable while the map keeps moving.
+
+![Live transcript keeping earlier field notes while the map still tracks the current position](docs/images/dashboard-transcript-history.png)
+
+**Journey** is a searchable timeline of field notes, moves, notes, tool calls, and log entries; selecting a field note returns to its frame and map location. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each field note so you can read it before the agent moves on.
 
 Live view is the current Street View frame and the pose line under it: pano id, heading, pitch, fov, and the photo credit.
 

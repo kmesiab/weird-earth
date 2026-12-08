@@ -27,6 +27,7 @@ const logs = [];           // anchor entries for the Captain's log tab, newest f
 let selectedTurn = null;
 let liveText = "";
 let building = false;
+let openUtt = null;
 
 function sessionElapsed() {
   return ((Date.now() - sessionStart) / 1000).toFixed(1);
@@ -38,6 +39,39 @@ function updateSessionBadge() {
 function scrollAtBottom() {
   const el = $("thought-timeline");
   return el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+}
+
+function transcriptNearBottom(list) {
+  return list.scrollHeight - list.scrollTop - list.clientHeight < 32;
+}
+
+function placeUtteranceMeta(el, d, ts) {
+  const cam = d && d.camera;
+  const bits = [];
+  if (d && d.turn != null && d.turn !== "") bits.push(`t${d.turn}`);
+  const when = (d && d.ts) || ts;
+  if (when) bits.push(t(when));
+  if (cam && Number.isFinite(cam.Lat) && Number.isFinite(cam.Lng)) {
+    bits.push(`${cam.Lat.toFixed(5)}, ${cam.Lng.toFixed(5)}`);
+    if (Number.isFinite(cam.Heading)) bits.push(`hdg ${cam.Heading.toFixed(0)}°`);
+  }
+  el.querySelector(".ts").textContent = bits.join(" · ");
+}
+
+// Append one utterance, or update the row still being streamed. Newest stays at the bottom.
+function upsertTranscript(text, d, ts, done) {
+  const list = $("transcript");
+  const stick = transcriptNearBottom(list);
+  if (!openUtt) {
+    openUtt = document.createElement("article");
+    openUtt.className = "utt";
+    openUtt.innerHTML = `<div class="ts"></div><div class="body"></div>`;
+    list.appendChild(openUtt);
+  }
+  placeUtteranceMeta(openUtt, d, ts);
+  openUtt.querySelector(".body").textContent = text;
+  if (done) openUtt = null;
+  if (stick) list.scrollTop = list.scrollHeight;
 }
 
 // ---- tabs ----
@@ -319,8 +353,12 @@ const H = {
   },
   thought(d, ts) {
     const live = $("thought-live");
-    if (d.start) { liveText = ""; building = true; live.textContent = ""; }
-    if (d.delta) { liveText += d.delta; live.textContent = liveText; }
+    if (d.start) { liveText = ""; building = true; live.textContent = ""; openUtt = null; }
+    if (d.delta) {
+      liveText += d.delta;
+      live.textContent = liveText;
+      upsertTranscript(liveText, d, ts, false);
+    }
     if (d.final) {
       building = false;
       const text = d.text || liveText || "(no public field note)";
@@ -331,7 +369,8 @@ const H = {
       updateSessionBadge();
       live.textContent = text;
       renderJourney();
-      if (liveMode && selectedTurn === null) {
+      upsertTranscript(text, d, ts, true);
+      if (liveMode && selectedTurn === null && d.camera) {
         const c = d.camera;
         $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (live)`;
         $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;

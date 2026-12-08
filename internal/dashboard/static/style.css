@@ -36,6 +36,13 @@ main { padding:16px; max-width:1800px; margin:auto; }
 .chips { display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; }
 .chip { font-size:11px; padding:1px 7px; border-radius:99px; background:#21262d; border:1px solid var(--line); }
 .chip.noun { border-color:#a371f7; color:#d2a8ff; } .chip.obj { color:#9fb3c8; } .chip.flag { border-color:var(--warn); color:var(--warn); }
+#p-transcript { margin-top:14px; height:280px; display:flex; flex-direction:column; overflow:hidden; }
+#p-transcript h2 { flex:0 0 auto; }
+.transcript { flex:1; min-height:0; overflow-y:auto; background:#0d1117; border:1px solid var(--line); border-radius:8px; padding:2px 10px 8px; }
+.transcript:empty::before { content:"Earlier field notes stack here and stay readable after the agent moves on."; color:var(--dim); display:block; padding:12px 4px; font-size:12px; }
+.utt { padding:8px 4px 8px 12px; margin-top:8px; border-left:3px solid var(--pink); border-bottom:1px dashed var(--line); }
+.utt .ts { color:var(--dim); font-size:11px; font-family:ui-monospace, "JetBrains Mono", Menlo, monospace; }
+.utt .body { white-space:pre-wrap; line-height:1.5; margin-top:3px; color:#e6edf3; }
 .live-bottom { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
 #p-tool { min-height:140px; }
 #tool { white-space:pre-wrap; color:#c9d1d9; overflow:auto; }
@@ -91,6 +98,7 @@ a { color:var(--acc); }
   .tab { flex:1; }
   main { padding:10px; }
   .live-grid, .live-bottom { grid-template-columns:1fr; }
+  #p-transcript { height:320px; }
   .live-grid { height:auto; grid-template-rows:auto; }
   #p-map { grid-column:auto; min-height:320px; }
   #p-view, #p-thought { min-height:300px; }
