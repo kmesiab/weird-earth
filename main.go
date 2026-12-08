@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kmesiab/weird-earth/internal/dashboard"
@@ -126,20 +127,25 @@ func run(ctx context.Context, argv []string) error {
 	bus.Publish(events.KindHistory, mem.History(200))
 
 	var d loop.Driver
+	var runErr error
 	switch *driver {
 	case "llm":
 		if or == nil {
 			return errors.New("-driver llm needs OPENROUTER_API_KEY")
 		}
-		// Seed the position first so the digest is about where we start.
-		h.Step(ctx, loop.SearchAddress, map[string]string{"query": seedVal})
+		start := h.Step(ctx, loop.SearchAddress, map[string]string{"query": seedVal})
+		if h.Cam.Pano == "" {
+			runErr = fmt.Errorf("cannot start at %q: %s", seedVal, strings.TrimPrefix(start.Text, "ERROR: "))
+		}
 		d = loop.LLMDriver{C: or, Model: *driverModel, MaxTurns: turns, Images: 2, TurnPause: turnPause}
 	default:
 		return fmt.Errorf("unknown -driver %q", *driver)
 	}
-	digest := mem.Digest(35.6595, 139.7005)
-	log.Printf("memory digest at session start:\n%s", digest)
-	runErr := d.Run(ctx, h, digest)
+	if runErr == nil {
+		digest := mem.Digest(h.Cam.Lat, h.Cam.Lng)
+		log.Printf("memory digest at session start:\n%s", digest)
+		runErr = d.Run(ctx, h, digest)
+	}
 	if runErr != nil {
 		log.Printf("session ended with error: %v", runErr)
 	} else {
