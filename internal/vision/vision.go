@@ -53,7 +53,11 @@ func (p *LLMPerceiver) Perceive(ctx context.Context, jpeg []byte) (Perception, e
 	m, err := p.C.Chat(ctx, llm.ChatRequest{
 		Model: p.Model, MaxTokens: 1500, Temperature: &t,
 		ResponseFormat: map[string]any{"type": "json_object"},
-		Messages:       []llm.Message{{Role: "user", Content: []llm.Part{{Type: "text", Text: perceivePrompt}, llm.JPEGPart(jpeg)}}},
+		// Vision must not use reasoning: the model would put its output in the
+		// reasoning channel instead of content, leaving content empty and
+		// ParseRaw failing with "unexpected end of JSON input".
+		Reasoning: map[string]any{"exclude": true},
+		Messages:  []llm.Message{{Role: "user", Content: []llm.Part{{Type: "text", Text: perceivePrompt}, llm.JPEGPart(jpeg)}}},
 	})
 	if err != nil {
 		return Perception{}, err
