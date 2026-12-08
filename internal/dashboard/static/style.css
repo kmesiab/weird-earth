@@ -32,6 +32,11 @@ main { padding:16px; max-width:1800px; margin:auto; }
 .thought-wrap { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
 .thought { white-space:pre-wrap; font-size:15px; line-height:1.6; min-height:0; flex:1; overflow-y:auto; border-left:3px solid var(--acc); padding:4px 0 4px 14px; }
 .thought.live { color:#f0f6fc; }
+.reasoning-wrap { border:1px solid var(--line); border-radius:8px; margin-top:10px; overflow:hidden; display:flex; flex-direction:column; }
+.reasoning-wrap summary { padding:6px 10px; font-size:11px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); background:#161b22; cursor:pointer; list-style:none; }
+.reasoning-wrap summary::-webkit-details-marker { display:none; }
+.reasoning { white-space:pre-wrap; font-size:12px; line-height:1.45; min-height:0; flex:1; overflow-y:auto; color:#8b949e; padding:8px 12px; border-top:1px solid var(--line); }
+.reasoning.live { color:#c9d1d9; }
 .scene { border-top:1px solid var(--line); padding:9px 0; line-height:1.45; }
 .scene .hdr { font-size:11px; color:var(--dim); margin-bottom:5px; }
 .chips { display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; }
