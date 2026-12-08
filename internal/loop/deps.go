@@ -41,6 +41,7 @@ type Context interface {
 // Memory is the long-term store (sqlite + sqlite-vec).
 type Memory interface {
 	RecordWorking(turn int, verb, arg, result string)
+	RecordThought(turn int, thought, reasoning string)
 	RecordVisit(turn int, pano string, lat, lng, heading float64) int
 	RecordedPano(pano string) bool
 	VisitCountNear(lat, lng, radiusM float64) (int, int)

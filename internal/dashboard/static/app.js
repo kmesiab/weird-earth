@@ -308,6 +308,7 @@ const H = {
     framesByTurn[d.turn] = d.image;
     currentTurn = d.turn;
     updateSessionBadge();
+    $("thought-bubble").classList.add("hidden");
     if (liveMode) {
       loadFrame(d.turn);
       const c = d.camera;
@@ -342,8 +343,23 @@ const H = {
   reasoning(d, ts) {
     const live = $("reasoning-live");
     const wrap = $("reasoning-wrap");
+    const bubble = $("thought-bubble");
+    const btext = $("bubble-text");
     if (d.start) { reasoningText = ""; live.textContent = ""; wrap.open = true; }
-    if (d.delta) { reasoningText += d.delta; live.textContent = reasoningText; }
+    if (d.delta) {
+      reasoningText += d.delta;
+      live.textContent = reasoningText;
+      // show a floating thought bubble with the latest snippet
+      const snippet = reasoningText.trim().slice(-120);
+      if (snippet) {
+        btext.textContent = snippet;
+        bubble.classList.remove("hidden");
+        // re-trigger animation
+        bubble.style.animation = "none";
+        bubble.offsetHeight; // force reflow
+        bubble.style.animation = null;
+      }
+    }
     if (d.final) {
       live.textContent = reasoningText || "(no reasoning)";
     }
