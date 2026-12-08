@@ -114,8 +114,6 @@ Flags: `-turn-step -pitch-step -fov-step -vision-model -vision-max-tokens -embed
 
 Transient Street View image or vision failures (timeouts, connection resets, HTTP 408, 429, and 5xx) are retried up to two times with backoff, honoring `Retry-After` up to 10 seconds. If they keep failing, or if a permanent error such as 401/402 occurs, exploration stops and reports the cause instead of asking the model to retry indefinitely. The dashboard's last tool call shows the failure while `-hold` keeps the session available for inspection.
 
-Build the binary you run from merged `main`: clone the repo or check out `main`, then `go build` (or `make build`). A hand-patched working tree is not the copy to leave running. A clone initialized with SHA-256 objects cannot fetch this repo — GitHub serves SHA-1 — so that checkout is recovered with a fresh clone of `main`.
-
 Without `OPENROUTER_API_KEY`, vision and embeddings fall back to a stub perceiver and a hashing embedder. The default `-driver llm` does not start without that key.
 
 ## Docker
