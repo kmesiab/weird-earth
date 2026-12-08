@@ -25,10 +25,66 @@ const thoughts = [];       // {turn, text, ts, camera, sceneId}
 const journey = [];        // {type: thought|visit|note|anchor, ts, ...} chronological
 const logs = [];           // anchor entries for the Captain's log tab, newest first
 let selectedTurn = null;
-let liveText = "";
-let reasoningText = "";
-let building = false;
-let bubbleDebounce = 0;
+let latestFrameTurn = null;
+const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
+const narration = {
+  thought: { text: "", offset: 0, pending: "", shown: "" },
+  reasoning: { text: "", offset: 0, pending: "", shown: "" },
+};
+let narrationTimer;
+let narrationPaused = false;
+
+function collectNarration(kind, event) {
+  const stream = narration[kind];
+  const active = $("narration-source").value === kind;
+  if (event.start) {
+    stream.text = "";
+    stream.offset = 0;
+  }
+  if (event.delta) stream.text += event.delta;
+  if (event.final && event.text && event.text !== "(no public field note)") stream.text = event.text;
+  const rest = stream.text.slice(stream.offset);
+  for (const { segment, index } of sentences.segment(rest)) {
+    // The final segment may still grow as more tokens arrive.
+    if (!event.final && index + segment.length === rest.length) break;
+    if (segment.trim()) {
+      stream.pending = segment.trim();
+      if (active) showNarration();
+    }
+    stream.offset += segment.length;
+  }
+}
+
+function showNarration() {
+  const stream = narration[$("narration-source").value];
+  if (!liveMode || !stream?.pending || narrationPaused || narrationTimer) return;
+  const line = $("narration-text");
+  stream.shown = stream.pending;
+  line.textContent = stream.shown;
+  line.scrollTop = 0;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    line.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 240 });
+  }
+  const dwell = Math.max(4000, stream.pending.split(/\s+/).length * 300);
+  stream.pending = "";
+  narrationTimer = setTimeout(() => {
+    narrationTimer = undefined;
+    showNarration();
+  }, dwell);
+}
+
+function resetNarration() {
+  clearTimeout(narrationTimer);
+  narrationTimer = undefined;
+  const source = $("narration-source").value;
+  $("narration-text").hidden = !source;
+  $("narration-pause").disabled = !source || !liveMode;
+  const waiting = source === "reasoning" ? "Waiting for model thoughts…" : "Waiting for a field note…";
+  $("narration-text").textContent = liveMode
+    ? (narration[source]?.shown || waiting)
+    : (thoughts.find((entry) => entry.turn === selectedTurn)?.text || "No field note for this turn.");
+  if (liveMode) showNarration();
+}
 
 function sessionElapsed() {
   return ((Date.now() - sessionStart) / 1000).toFixed(1);
@@ -157,14 +213,15 @@ function returnToLive() {
   liveMode = true;
   selectedTurn = null;
   const last = thoughts.length ? thoughts[thoughts.length - 1] : null;
-  if (last) {
-    loadFrame(last.turn);
+  if (latestFrameTurn !== null) loadFrame(latestFrameTurn);
+  if (last?.camera) {
     const c = last.camera;
     $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (live)`;
     $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
   }
   document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => el.classList.remove("active"));
   $("btn-return-live").style.display = "none";
+  resetNarration();
 }
 
 function showTurn(turn) {
@@ -178,6 +235,7 @@ function showTurn(turn) {
     if (map) map.flyTo({ center: [c.Lng, c.Lat], zoom: Math.max(map.getZoom(), 15), duration: 500 });
   }
   selectedTurn = turn;
+  resetNarration();
   $("btn-return-live").style.display = "inline-block";
   document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => {
     const active = parseInt(el.dataset.turn, 10) === turn;
@@ -307,9 +365,9 @@ const H = {
   },
   frame(d) {
     framesByTurn[d.turn] = d.image;
+    latestFrameTurn = d.turn;
     currentTurn = d.turn;
     updateSessionBadge();
-    $("thought-bubble").classList.add("hidden");
     if (liveMode) {
       loadFrame(d.turn);
       const c = d.camera;
@@ -321,57 +379,32 @@ const H = {
     }
   },
   thought(d, ts) {
-    const live = $("thought-live");
-    if (d.start) { liveText = ""; building = true; live.textContent = ""; }
-    if (d.delta) { liveText += d.delta; live.textContent = liveText; }
+    collectNarration("thought", d);
     if (d.final) {
-      building = false;
-      const text = d.text || liveText || "(no public field note)";
+      collectNarration("reasoning", { final: true });
+      const text = d.text || narration.thought.text || "(no public field note)";
+      narration.thought.text = "";
+      narration.thought.offset = 0;
       const entry = { turn: d.turn, text, ts: d.ts || ts, camera: d.camera, sceneId: d.scene };
       thoughts.push(entry);
       journey.push({ type: "thought", ...entry });
       currentTurn = d.turn;
       updateSessionBadge();
-      live.textContent = text;
       renderJourney();
-      if (liveMode && selectedTurn === null) {
+      if (liveMode && selectedTurn === null && d.camera) {
         const c = d.camera;
         $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (live)`;
         $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
       }
     }
   },
-  reasoning(d, ts) {
-    const live = $("reasoning-live");
-    const wrap = $("reasoning-wrap");
-    const bubble = $("thought-bubble");
-    const btext = $("bubble-text");
-    if (d.start) { reasoningText = ""; live.textContent = ""; wrap.open = true; }
-    if (d.delta) {
-      reasoningText += d.delta;
-      live.textContent = reasoningText;
-      // debounce bubble updates so they're readable (not flickering per token)
-      const now = Date.now();
-      if (now - bubbleDebounce < 150) return;
-      bubbleDebounce = now;
-      const snippet = reasoningText.trim().slice(-120);
-      if (snippet) {
-        btext.textContent = snippet;
-        bubble.classList.remove("hidden");
-      }
-    }
-    if (d.final) {
-      live.textContent = reasoningText || "(no reasoning)";
-      const snippet = reasoningText.trim().slice(-120);
-      if (snippet) {
-        btext.textContent = snippet;
-        bubble.classList.remove("hidden");
-      }
-    }
+  reasoning(d) {
+    collectNarration("reasoning", d);
+    if (d.delta) $("reasoning-live").textContent = narration.reasoning.text;
   },
   tool(d, ts) {
-    const args = Object.entries(d.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
-    $("tool").innerHTML = `<span class="verb">t${d.turn} ${esc(d.verb)}</span>(${esc(args)})\n${esc(d.result)}`;
+    const verb = d.verb.replaceAll("_", " ");
+    $("live-action").textContent = `${verb.charAt(0).toUpperCase()}${verb.slice(1)} · turn ${d.turn}`;
     journey.push({ type: "tool", ts, turn: d.turn, verb: d.verb, args: d.args, result: d.result });
     renderJourney();
   },
@@ -440,6 +473,12 @@ for (const kind of Object.keys(H)) {
 
 // ---- UI wiring ----
 $("btn-return-live").onclick = returnToLive;
+$("narration-source").onchange = resetNarration;
+$("narration-pause").onclick = () => {
+  narrationPaused = !narrationPaused;
+  $("narration-pause").setAttribute("aria-pressed", String(narrationPaused));
+  if (!narrationPaused) showNarration();
+};
 $("btn-copy-pose").onclick = () => {
   const poseText = $("pose").textContent;
   navigator.clipboard.writeText(poseText).then(() => {
@@ -448,7 +487,7 @@ $("btn-copy-pose").onclick = () => {
   });
 };
 $("btn-copy-frame").onclick = () => {
-  const turn = liveMode ? (thoughts.length ? thoughts[thoughts.length - 1].turn : null) : selectedTurn;
+  const turn = liveMode ? latestFrameTurn : selectedTurn;
   if (turn == null) return;
   copyFrame(turn);
 };
