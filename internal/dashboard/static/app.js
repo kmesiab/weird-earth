@@ -28,6 +28,7 @@ let selectedTurn = null;
 let liveText = "";
 let reasoningText = "";
 let building = false;
+let bubbleDebounce = 0;
 
 function sessionElapsed() {
   return ((Date.now() - sessionStart) / 1000).toFixed(1);
@@ -349,19 +350,23 @@ const H = {
     if (d.delta) {
       reasoningText += d.delta;
       live.textContent = reasoningText;
-      // show a floating thought bubble with the latest snippet
+      // debounce bubble updates so they're readable (not flickering per token)
+      const now = Date.now();
+      if (now - bubbleDebounce < 150) return;
+      bubbleDebounce = now;
       const snippet = reasoningText.trim().slice(-120);
       if (snippet) {
         btext.textContent = snippet;
         bubble.classList.remove("hidden");
-        // re-trigger animation
-        bubble.style.animation = "none";
-        bubble.offsetHeight; // force reflow
-        bubble.style.animation = null;
       }
     }
     if (d.final) {
       live.textContent = reasoningText || "(no reasoning)";
+      const snippet = reasoningText.trim().slice(-120);
+      if (snippet) {
+        btext.textContent = snippet;
+        bubble.classList.remove("hidden");
+      }
     }
   },
   tool(d, ts) {
