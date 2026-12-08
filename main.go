@@ -61,6 +61,7 @@ func run(ctx context.Context, argv []string) error {
 	dbPath := fl.String("db", "/workspace/weird-earth/memory.db", "sqlite-vec memory DB")
 	dataDir := fl.String("data", "/workspace/weird-earth", "frames and journal")
 	visionModel := fl.String("vision-model", "deepseek/deepseek-v4.1-flash-1017", "OpenRouter vision model (single structured pass)")
+	visionMaxTokens := fl.Int("vision-max-tokens", 4096, "maximum vision response tokens, including any hidden model reasoning")
 	embedModel := fl.String("embed-model", "openai/text-embedding-3-small", "OpenRouter embedding model")
 	embedDim := fl.Int("embed-dim", 1536, "embedding dimension")
 	driverModel := fl.String("driver-model", "nvidia/nemotron-3.5-super-vl:free", "OpenRouter tool-calling model for -driver llm")
@@ -92,7 +93,7 @@ func run(ctx context.Context, argv []string) error {
 	var or *llm.Client
 	if k := os.Getenv("OPENROUTER_API_KEY"); k != "" {
 		or = llm.NewOpenRouter(k)
-		vis = &vision.LLMPerceiver{C: or, Model: *visionModel}
+		vis = &vision.LLMPerceiver{C: or, Model: *visionModel, MaxTokens: *visionMaxTokens}
 		emb = vision.LLMEmbedder{C: or, Model: *embedModel, D: *embedDim}
 	} else {
 		log.Printf("WARNING: OPENROUTER_API_KEY not set: stub vision + hash embeddings")

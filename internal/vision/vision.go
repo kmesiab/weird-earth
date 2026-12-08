@@ -41,27 +41,35 @@ Ignore Street View interface overlays, watermarks, and image-provider credits: d
 
 // LLMPerceiver does description + proper nouns + object labels in ONE chat call with JSON output.
 type LLMPerceiver struct {
-	C     *llm.Client
-	Model string
-	Raw   string // last raw model output (for debugging / reporting)
+	C         *llm.Client
+	Model     string
+	MaxTokens int
+	Raw       string // last raw model output (for debugging / reporting)
 }
 
 func (p *LLMPerceiver) Name() string { return p.Model }
 
 func (p *LLMPerceiver) Perceive(ctx context.Context, jpeg []byte) (Perception, error) {
 	t := 0.0
+	maxTokens := p.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 4096
+	}
 	m, err := p.C.Chat(ctx, llm.ChatRequest{
-		Model: p.Model, MaxTokens: 1500, Temperature: &t,
+		Model: p.Model, MaxTokens: maxTokens, Temperature: &t,
 		ResponseFormat: map[string]any{"type": "json_object"},
-		// DeepSeek defaults to high reasoning, which can consume max_tokens and
-		// leave no visible JSON. Excluding reasoning only hides those tokens.
-		Reasoning: map[string]any{"effort": "none"},
+		// Hidden reasoning still uses the output budget on reasoning-capable models.
+		Reasoning: map[string]any{"exclude": true},
 		Messages:  []llm.Message{{Role: "user", Content: []llm.Part{{Type: "text", Text: perceivePrompt}, llm.JPEGPart(jpeg)}}},
 	})
 	if err != nil {
 		return Perception{}, err
 	}
-	p.Raw = m.Content.(string)
+	content, ok := m.Content.(string)
+	if !ok || strings.TrimSpace(content) == "" {
+		return Perception{}, fmt.Errorf("vision model %q returned no visible content (finish_reason=%q, completion_tokens=%d, reasoning_tokens=%d); check image/JSON support and increase -vision-max-tokens if reasoning exhausted the response budget", p.Model, m.FinishReason, m.CompletionTokens, m.ReasoningTokens)
+	}
+	p.Raw = content
 	return ParseRaw(p.Raw)
 }
 

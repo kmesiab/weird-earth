@@ -60,10 +60,13 @@ func NewOpenRouter(key string) *Client {
 
 // Message content is either a string or []Part.
 type Message struct {
-	Role       string     `json:"role"`
-	Content    any        `json:"content"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Role             string     `json:"role"`
+	Content          any        `json:"content"`
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string     `json:"tool_call_id,omitempty"`
+	FinishReason     string     `json:"finish_reason,omitempty"`
+	CompletionTokens int        `json:"completion_tokens,omitempty"`
+	ReasoningTokens  int        `json:"reasoning_tokens,omitempty"`
 }
 
 type Part struct {
@@ -144,7 +147,14 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (Message, error) {
 				Content   *string    `json:"content"`
 				ToolCalls []ToolCall `json:"tool_calls"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
+		Usage struct {
+			CompletionTokens  int `json:"completion_tokens"`
+			CompletionDetails struct {
+				ReasoningTokens int `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
+		} `json:"usage"`
 	}
 	if err := c.post(ctx, "/chat/completions", req, &out); err != nil {
 		return Message{}, err
@@ -157,7 +167,11 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (Message, error) {
 	if m.Content != nil {
 		content = *m.Content
 	}
-	return Message{Role: "assistant", Content: content, ToolCalls: m.ToolCalls}, nil
+	return Message{
+		Role: "assistant", Content: content, ToolCalls: m.ToolCalls,
+		FinishReason: out.Choices[0].FinishReason, CompletionTokens: out.Usage.CompletionTokens,
+		ReasoningTokens: out.Usage.CompletionDetails.ReasoningTokens,
+	}, nil
 }
 
 // Embed returns one embedding vector.

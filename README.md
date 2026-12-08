@@ -116,7 +116,7 @@ Set these in `.env`:
 
 The session starts at a random location by default. Override with `-seed "<place>"` (e.g. `docker compose up --build` passes no seed; run the binary directly with `-seed`).
 
-Flags: `-turn-step -pitch-step -fov-step -vision-model -embed-model -driver-model -db -data -seed -hold`.
+Flags: `-turn-step -pitch-step -fov-step -vision-model -vision-max-tokens -embed-model -driver-model -db -data -seed -hold`.
 
 `-hold` keeps the dashboard listening after the exploration loop returns. On a loop error the process logs `session ended with error`, leaves the dashboard up for the whole hold window so the failed run can be inspected, then exits with that error. A clean session logs the anchor count and memory stats, holds the same way, and exits 0. The default is `-hold 0`: the process returns immediately and the dashboard comes down with it. An interrupt during the hold ends the wait early. Docker passes `-hold 8760h`.
 
@@ -147,7 +147,7 @@ A small always-on host is an AWS Lightsail 2 GB bundle (`small_3_0`: 2 vCPU / 2 
 
 ## API cost
 
-Driver (thought + tool selection) defaults to OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`; scene vision (`take_picture`) defaults to the cheap paid `deepseek/deepseek-v4.1-flash-1017` ($0.02/M input, $0.20/M output), which supports JSON output and avoids the free-tier rate limits that throttle the free vision models. Both are independently configurable with `-driver-model` and `-vision-model` so you can use a different (paid or free) model for each. The driver's chain-of-thought is streamed to the terminal and dashboard as it reasons through each turn. Embeddings use `-embed-model` (default `openai/text-embedding-3-small`). Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
+Driver (thought + tool selection) defaults to OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`; scene vision (`take_picture`) defaults to `deepseek/deepseek-v4.1-flash-1017`. Both are independently configurable with `-driver-model` and `-vision-model`. Select a vision model that accepts image input and JSON output. Vision excludes hidden reasoning from the response and allows up to 4096 output tokens by default, including hidden reasoning; override the budget with `-vision-max-tokens` for models that need more. Empty model responses include finish reason and token usage to help diagnose incompatible models or exhausted budgets. The driver's chain-of-thought is streamed to the terminal and dashboard as it reasons through each turn. Embeddings use `-embed-model` (default `openai/text-embedding-3-small`). Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
 
 ## Terms
 
