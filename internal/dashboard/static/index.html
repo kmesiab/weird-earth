@@ -20,24 +20,24 @@
 </header>
 <main>
   <section class="view" id="v-live">
-    <div class="live-grid">
+    <div class="main-stage">
       <section class="panel" id="p-view">
         <h2>Live view</h2>
-        <div class="viewwrap"><img id="frame" alt="current Street View frame"><div id="frame-empty" class="dim">Waiting for the first picture…</div></div>
-        <section class="narration" aria-label="Explorer narration">
-          <div class="narration-controls">
-            <span id="live-action" class="dim small">Waiting for the explorer</span>
-            <label class="small">Narration
-              <select id="narration-source">
-                <option value="thought">Field notes</option>
-                <option value="reasoning">Model thoughts</option>
-                <option value="">Hidden</option>
-              </select>
-            </label>
-            <button id="narration-pause" class="iconbtn" aria-pressed="false">Pause</button>
+        <div class="pano-frame">
+          <img id="frame" alt="current Street View frame"><div id="frame-empty" class="dim">Waiting for the first picture…</div>
+          <div class="frame-narration">
+            <span class="label">Field note</span>
+            <div class="narration-controls">
+              <span id="live-action" class="dim small">Waiting for the explorer</span>
+              <button id="narration-pause" class="iconbtn" aria-pressed="false">Pause</button>
+            </div>
+            <div id="narration-thinking" class="thinking-bubble" role="status" aria-live="polite" hidden>
+              <span class="thinking-label">Thinking</span>
+              <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+            </div>
+            <p id="narration-text" aria-live="polite">Waiting for the first field note…</p>
           </div>
-          <p id="narration-text" aria-live="polite">Waiting for the first field note…</p>
-        </section>
+        </div>
         <div class="view-actions">
           <button id="btn-copy-pose" class="iconbtn" title="Copy pose">⧉ pose</button>
           <button id="btn-copy-frame" class="iconbtn" title="Copy frame (base64)">🖼️ frame</button>
@@ -46,16 +46,13 @@
       </section>
       <section class="panel" id="p-map">
         <h2>Map</h2>
-        <div id="map"></div>
+        <div id="map" role="region" aria-label="Explorer map and walking route"></div>
+        <div id="walk-steps" class="walk-steps" aria-label="Walking steps"></div>
         <details>
           <summary>Scene details</summary>
           <div id="frame-meta" class="mono dim small"></div>
           <div id="pose" class="mono small"></div>
           <div id="scenes"></div>
-        </details>
-        <details>
-          <summary>Model transcript</summary>
-          <div id="reasoning-live" class="reasoning">Waiting for model thoughts…</div>
         </details>
         <details>
           <summary>Memory</summary>

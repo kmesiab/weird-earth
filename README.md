@@ -2,7 +2,7 @@
 
 An LLM wanders Google Street View with no destination, looking for **strange, curious, or unusual things**.
 
-It perceives only through pictures it takes, moves with a handful of simple verbs, remembers where it has been and what it has seen, and when something is genuinely odd it **drops anchor**: the frame and a written observation are saved as a captain's-log entry in SQLite. A live dashboard shows what it sees and thinks.
+It perceives only through pictures it takes, moves with a handful of simple verbs, remembers where it has been and what it has seen, and when something is genuinely odd it **drops anchor**: the frame and a written observation are saved as a captain's-log entry in SQLite. A live dashboard shows its current frame, public field notes, actions, and walking route.
 
 This is the Street View port of the "human harness" robot-body experiment: same idea (a mind with a tiny action vocabulary and no direct world access), but the body is a Street View camera and the backend executes the verbs.
 
@@ -68,6 +68,10 @@ The captain's log is stored only in SQLite. Each `anchors` row stores its title,
 
 ![Live dashboard with a public field note](docs/images/dashboard-public-field-note.png)
 
+The current panorama-first layout keeps public narration over the frame and the numbered walking route in a compact side map:
+
+![Panorama-first dashboard with public narration and numbered walking map](docs/images/dashboard-panorama-explorer-ux.png)
+
 The screenshots below use fixture data to show the redesigned tabs:
 
 ![Live dashboard](docs/images/dashboard-live-redesign.png)
@@ -82,7 +86,7 @@ Live view is the current Street View frame and the pose line under it: pano id, 
 
 <img alt="Live view panel showing the Street View photo, captioned with the pano id, heading, pitch, field of view, and photographer credit." src="docs/images/live-view-panel.png" width="720">
 
-The map is [MapLibre GL JS](https://maplibre.org/), loaded pinned from the unpkg CDN (`maplibre-gl@6.21.0`, the ES module and the CSS, no key). It renders [OpenFreeMap](https://openfreemap.org/)'s hosted Liberty vector style at `https://tiles.openfreemap.org/styles/liberty`. The stack is fully keyless: no registration and no tile-provider key. The panel draws the walked path, visit points, and anchor markers. MapLibre 6 needs WebGL2; without it the map panel says so and the other panels keep running on the same SSE stream.
+The map is [MapLibre GL JS](https://maplibre.org/), loaded pinned from the unpkg CDN (`maplibre-gl@6.21.0`, the ES module and the CSS, no key). It renders [OpenFreeMap](https://openfreemap.org/)'s hosted Liberty vector style at `https://tiles.openfreemap.org/styles/liberty`. The stack is fully keyless: no registration and no tile-provider key. The walking map shows numbered visited steps, walked route segments, jump markers, current position, and anchor markers. If the map cannot load, it shows an unavailable state while the rest of the dashboard remains live on the same SSE stream.
 
 <img alt="Map panel showing the walked path, visit points, and anchor markers." src="docs/images/map-panel-closeup.png" width="576">
 
@@ -147,7 +151,7 @@ A small always-on host is an AWS Lightsail 2 GB bundle (`small_3_0`: 2 vCPU / 2 
 
 ## API cost
 
-Driver (thought + tool selection) defaults to OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`; scene vision (`take_picture`) defaults to `qwen/qwen3.7-flash`. Both are independently configurable with `-driver-model` and `-vision-model`. Select a vision model that accepts image input and JSON output. Vision excludes hidden reasoning from the response and allows up to 4096 output tokens by default, including hidden reasoning; override the budget with `-vision-max-tokens` for models that need more. Empty model responses include finish reason and token usage to help diagnose incompatible models or exhausted budgets. The driver's chain-of-thought is streamed to the terminal and dashboard as it reasons through each turn. Embeddings use `-embed-model` (default `openai/text-embedding-3-small`). Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
+Driver (public field-note narration + tool selection) defaults to OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`; scene vision (`take_picture`) defaults to `qwen/qwen3.7-flash`. Both are independently configurable with `-driver-model` and `-vision-model`. Select a vision model that accepts image input and JSON output. Vision excludes hidden reasoning from the response and allows up to 4096 output tokens by default, including hidden reasoning; override the budget with `-vision-max-tokens` for models that need more. Empty model responses include finish reason and token usage to help diagnose incompatible models or exhausted budgets. The driver's concise public field-note narration streams to the dashboard before each tool action; private provider reasoning is not shown or stored in new session records. Embeddings use `-embed-model` (default `openai/text-embedding-3-small`). Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
 
 ## Terms
 
