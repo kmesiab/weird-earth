@@ -190,8 +190,11 @@ func (s *Store) RecordWorking(turn int, verb, arg, result string) {
 	_, _ = s.DB.Exec(`INSERT INTO working(session_id,turn,ts,verb,arg,result) VALUES (?,?,?,?,?,?)`, s.SessionID, turn, now(), verb, arg, result)
 }
 
-func (s *Store) RecordThought(turn int, thought, reasoning string) {
-	_, _ = s.DB.Exec(`INSERT INTO thoughts(session_id,turn,ts,thought,reasoning) VALUES (?,?,?,?,?)`, s.SessionID, turn, now(), thought, reasoning)
+// RecordThought persists a turn's public field note; private model reasoning is never
+// persisted because callers no longer have access to it. The legacy column stays in the
+// schema for backwards-compatibility with older databases but is always written as "".
+func (s *Store) RecordThought(turn int, thought string) {
+	_, _ = s.DB.Exec(`INSERT INTO thoughts(session_id,turn,ts,thought,reasoning) VALUES (?,?,?,?,?)`, s.SessionID, turn, now(), thought, "")
 }
 
 // ---------- spatial memory ----------
@@ -853,12 +856,12 @@ func (s *Store) History(limit int) map[string]any {
 		rows.Close()
 	}
 	var thoughts []map[string]any
-	if rows, err := s.DB.Query(`SELECT turn, ts, thought, reasoning FROM thoughts WHERE session_id<>? ORDER BY id DESC LIMIT ?`, s.SessionID, limit); err == nil {
+	if rows, err := s.DB.Query(`SELECT turn, ts, thought FROM thoughts WHERE session_id<>? ORDER BY id DESC LIMIT ?`, s.SessionID, limit); err == nil {
 		for rows.Next() {
 			var turn int
-			var ts, thought, reasoning string
-			if rows.Scan(&turn, &ts, &thought, &reasoning) == nil {
-				thoughts = append(thoughts, map[string]any{"turn": turn, "ts": ts, "thought": thought, "reasoning": reasoning})
+			var ts, thought string
+			if rows.Scan(&turn, &ts, &thought) == nil {
+				thoughts = append(thoughts, map[string]any{"turn": turn, "ts": ts, "thought": thought})
 			}
 		}
 		rows.Close()

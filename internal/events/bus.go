@@ -10,18 +10,17 @@ import (
 
 // Event kinds.
 const (
-	KindFrame     = "frame"     // {image: base64 jpeg, camera}
-	KindCamera    = "camera"    // camera pose changed
-	KindScene     = "scene"     // Gemini structured output for a scene
-	KindNote      = "note"      // take_notes entry
-	KindThought   = "thought"   // public field notes (delta tokens or full)
-	KindReasoning = "reasoning" // model chain-of-thought (delta tokens or full)
-	KindTool      = "tool"      // a tool call and its result
-	KindVisit     = "visit"     // a panorama was visited (map path)
-	KindAnchor    = "anchor"    // a captain's-log entry landed
-	KindRecall    = "recall"    // recall query + hits
-	KindStats     = "stats"     // memory stats
-	KindHistory   = "history"   // prior-session visits/anchors/notes loaded from memory at startup
+	KindFrame   = "frame"   // {image: base64 jpeg, camera}
+	KindCamera  = "camera"  // camera pose changed
+	KindScene   = "scene"   // Gemini structured output for a scene
+	KindNote    = "note"    // take_notes entry
+	KindThought = "thought" // public field notes (delta tokens or full)
+	KindTool    = "tool"    // a tool call and its result
+	KindVisit   = "visit"   // a panorama was visited (map path)
+	KindAnchor  = "anchor"  // a captain's-log entry landed
+	KindRecall  = "recall"  // recall query + hits
+	KindStats   = "stats"   // memory stats
+	KindHistory = "history" // prior-session visits/anchors/notes loaded from memory at startup
 )
 
 type Event struct {
@@ -39,15 +38,16 @@ type Bus struct {
 
 func NewBus(keep int) *Bus { return &Bus{subs: map[chan Event]struct{}{}, keep: keep} }
 
-// Publish never blocks: slow subscribers drop events.
+// Publish never blocks: slow subscribers drop events. Events whose kind is
+// "reasoning" are silently dropped — they are neither stored nor sent to subscribers.
 func (b *Bus) Publish(kind string, data any) {
-	if b == nil {
+	if b == nil || kind == "reasoning" {
 		return
 	}
 	e := Event{Kind: kind, TS: time.Now(), Data: data}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if kind != KindThought && kind != KindReasoning || isFull(data) { // token deltas aren't replayed
+	if kind != KindThought || isFull(data) { // token deltas aren't replayed
 		b.history = append(b.history, e)
 		if len(b.history) > b.keep {
 			b.history = b.history[len(b.history)-b.keep:]

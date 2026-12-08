@@ -208,3 +208,41 @@ func TestOpenRejectsOtherModel(t *testing.T) {
 		t.Fatal("expected model mismatch error")
 	}
 }
+
+func TestHistoryThoughtsExcludeReasoning(t *testing.T) {
+	s, _ := open(t)
+	// Simulate a legacy record in session 1: reasoning column contains sensitive model chain-of-thought.
+	// We do NOT destroy or migrate this row — it stays in the DB intact.
+	if _, err := s.DB.Exec(
+		`INSERT INTO thoughts(session_id,turn,ts,thought,reasoning) VALUES (?,?,?,?,?)`,
+		s.SessionID, 1, now(),
+		"I notice a red gate beside a vending machine.",
+		"SECRET_PRIVATE_REASONING internal chain of thought",
+	); err != nil {
+		t.Fatal(err)
+	}
+	// Start a new session so History() returns the earlier session's thoughts.
+	if err := s.StartSession("legacy", "test"); err != nil {
+		t.Fatal(err)
+	}
+	history := s.History(10)
+	tsArr, ok := history["thoughts"].([]map[string]any)
+	if !ok || len(tsArr) != 1 {
+		t.Fatalf("expected one thought; got %#v", history["thoughts"])
+	}
+	// Reasoning column must never appear in API responses / History payloads.
+	if _, exists := tsArr[0]["reasoning"]; exists {
+		t.Fatal("reasoning field must not appear in History output — private chain of thought leaks")
+	}
+	if tsArr[0]["thought"] != "I notice a red gate beside a vending machine." {
+		t.Fatalf("stored thought missing: %q", tsArr[0])
+	}
+	// Verify the raw DB row still contains the legacy reasoning data (non-destructive).
+	var storedReasoning string
+	if err := s.DB.QueryRow(`SELECT reasoning FROM thoughts WHERE id=1`).Scan(&storedReasoning); err != nil {
+		t.Fatalf("legacy reasoning row was lost during History query: %v", err)
+	}
+	if storedReasoning == "" {
+		t.Fatal("legacy reasoning data should remain in the database; it was unexpectedly cleared")
+	}
+}

@@ -50,16 +50,10 @@ func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
 	imagesKept := max(d.Images, 1)
 	for turn := 0; turn < d.MaxTurns; turn++ {
 		h.Bus.Publish(events.KindThought, map[string]any{"start": true})
-		h.Bus.Publish(events.KindReasoning, map[string]any{"start": true})
-		var reasoningBuf strings.Builder
-		m, err := d.C.ChatStream(ctx, llm.ChatRequest{Model: d.Model, Messages: msgs, Tools: tools, MaxTokens: 1500,
-			Reasoning: map[string]any{"enabled": true, "exclude": false}},
-			func(tok string) { h.Bus.Publish(events.KindThought, map[string]any{"delta": tok}) },
-			func(tok string) {
-				reasoningBuf.WriteString(tok)
-				h.Bus.Publish(events.KindReasoning, map[string]any{"delta": tok})
-				h.logf("    [reasoning] %s", tok)
-			})
+		reasoningOff := map[string]any{"enabled": false}
+		m, err := d.C.ChatStream(ctx, llm.ChatRequest{
+			Model: d.Model, Messages: msgs, Tools: tools, MaxTokens: 1500, Reasoning: reasoningOff,
+		}, func(tok string) { h.Bus.Publish(events.KindThought, map[string]any{"delta": tok}) }, nil)
 		if err != nil {
 			return err
 		}
@@ -69,7 +63,7 @@ func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
 		}
 		h.Bus.Publish(events.KindThought, map[string]any{"final": true, "text": thought, "turn": h.turn, "camera": h.Cam})
 		if h.Mem != nil {
-			h.Mem.RecordThought(h.turn, thought, reasoningBuf.String())
+			h.Mem.RecordThought(h.turn, thought)
 		}
 		if d.TurnPause > 0 {
 			select {

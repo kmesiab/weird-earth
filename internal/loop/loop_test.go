@@ -186,8 +186,10 @@ func TestToolSchemas(t *testing.T) {
 	}
 }
 
-func TestLLMDriverPublishesOnlyPublicFieldNotes(t *testing.T) {
+func TestLLMDriverExcludesPrivateReasoning(t *testing.T) {
 	h := newHarness(t)
+
+	var reqReasoning map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Reasoning map[string]any `json:"reasoning"`
@@ -195,47 +197,45 @@ func TestLLMDriverPublishesOnlyPublicFieldNotes(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
 		}
-		if req.Reasoning["enabled"] != true || req.Reasoning["exclude"] != false {
-			t.Errorf("reasoning request = %#v", req.Reasoning)
-		}
+		reqReasoning = req.Reasoning
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"reasoning\":\"private chain of thought\"}}]}\n\n" +
-			"data: {\"choices\":[{\"delta\":{\"content\":\"I notice an unusual doorway and want to inspect it.\"}}]}\n\n" +
-			"data: [DONE]\n\n"))
+		// Model may still emit delta.reasoning even when disabled; our driver ignores it.
+		reasoningToken := "SECRET_PRIVATE_REASONING thinking about approach..."
+		contentToken := "I notice an unusual doorway and want to inspect it."
+		_, _ = w.Write([]byte(
+			"data: {\"choices\":[{\"delta\":{\"reasoning\":\"" + reasoningToken + "\"}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"content\":\"" + contentToken + "\"}}]}\n\n" +
+				"data: [DONE]\n\n"))
 	}))
 	defer server.Close()
+
 	client := llm.NewOpenRouter("test")
 	client.BaseURL, client.HTTP = server.URL, server.Client()
-	history, evCh, cancel := h.Bus.Subscribe()
-	defer cancel()
-	if len(history) != 0 {
-		t.Fatalf("unexpected starting events: %#v", history)
-	}
+
+	// Verify the driver disables reasoning in the request.
 	if err := (LLMDriver{C: client, Model: "fixture-model", MaxTurns: 1}).Run(context.Background(), h, ""); err != nil {
 		t.Fatal(err)
 	}
-	var fieldNote string
-	seenReasoning := false
-	for i := 0; i < 10; i++ {
-		event := <-evCh
-		data := event.Data.(map[string]any)
-		if event.Kind == events.KindReasoning {
-			seenReasoning = true
-			continue
-		}
-		if _, exists := data["reasoning"]; exists {
-			t.Fatalf("private reasoning was published in thought event: %#v", data)
-		}
-		if data["final"] == true {
-			fieldNote, _ = data["text"].(string)
-			break
-		}
+	if reqReasoning["enabled"] != false {
+		t.Errorf("reasoning should be disabled; got %#v", reqReasoning)
 	}
-	if !seenReasoning {
-		t.Fatalf("no reasoning events were published")
+
+	// Assert the persisted thought contains only public text, no reasoning payload.
+	store := h.Mem.(*memory.Store)
+	// Switch to a second session so History() returns the first session's thoughts.
+	if err := store.StartSession("legacy", "test"); err != nil {
+		t.Fatal(err)
 	}
-	if fieldNote != "I notice an unusual doorway and want to inspect it." {
-		t.Fatalf("public field note = %q", fieldNote)
+	history := store.History(10)
+	tsArr, ok := history["thoughts"].([]map[string]any)
+	if !ok || len(tsArr) != 1 {
+		t.Fatalf("expected one thought in history; got %#v", history["thoughts"])
+	}
+	if _, exists := tsArr[0]["reasoning"]; exists {
+		t.Fatalf("reasoning appeared in history thought — legacy column must stay out of API responses")
+	}
+	if tsArr[0]["thought"] != "I notice an unusual doorway and want to inspect it." {
+		t.Fatalf("stored thought = %q", tsArr[0]["thought"])
 	}
 }
 
