@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS anchors (
 CREATE TABLE IF NOT EXISTS working (
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, turn INTEGER NOT NULL, ts TEXT NOT NULL,
   verb TEXT NOT NULL, arg TEXT, result TEXT NOT NULL);
+-- per-turn explorer field notes and model chain-of-thought
+CREATE TABLE IF NOT EXISTS thoughts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, turn INTEGER NOT NULL, ts TEXT NOT NULL,
+  thought TEXT NOT NULL, reasoning TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS thoughts_session ON thoughts(session_id, turn);
 `
 
 type Store struct {
@@ -183,6 +188,10 @@ func (w *Window) Push(s string) {
 func (s *Store) RecordWorking(turn int, verb, arg, result string) {
 	s.Window.Push(fmt.Sprintf("t%d %s(%s) -> %s", turn, verb, arg, result))
 	_, _ = s.DB.Exec(`INSERT INTO working(session_id,turn,ts,verb,arg,result) VALUES (?,?,?,?,?,?)`, s.SessionID, turn, now(), verb, arg, result)
+}
+
+func (s *Store) RecordThought(turn int, thought, reasoning string) {
+	_, _ = s.DB.Exec(`INSERT INTO thoughts(session_id,turn,ts,thought,reasoning) VALUES (?,?,?,?,?)`, s.SessionID, turn, now(), thought, reasoning)
 }
 
 // ---------- spatial memory ----------
@@ -843,6 +852,17 @@ func (s *Store) History(limit int) map[string]any {
 		}
 		rows.Close()
 	}
-	out["visits"], out["anchors"], out["notes"] = visits, anchors, notes
+	var thoughts []map[string]any
+	if rows, err := s.DB.Query(`SELECT turn, ts, thought, reasoning FROM thoughts WHERE session_id<>? ORDER BY id DESC LIMIT ?`, s.SessionID, limit); err == nil {
+		for rows.Next() {
+			var turn int
+			var ts, thought, reasoning string
+			if rows.Scan(&turn, &ts, &thought, &reasoning) == nil {
+				thoughts = append(thoughts, map[string]any{"turn": turn, "ts": ts, "thought": thought, "reasoning": reasoning})
+			}
+		}
+		rows.Close()
+	}
+	out["visits"], out["anchors"], out["notes"], out["thoughts"] = visits, anchors, notes, thoughts
 	return out
 }
