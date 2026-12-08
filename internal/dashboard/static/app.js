@@ -662,8 +662,7 @@ const H = {
     div.innerHTML = `<div class="hdr">#${d.id} · ${esc(d.pano)} · ${esc(d.region)} · ${esc(d.weather)}</div>
       <div>${esc(s.description)}</div>${d.note ? `<div class="noted small">note: ${esc(d.note)}</div>` : ""}
       <div class="chips">${flags}${nouns}${objs}</div>`;
-    $("scenes").prepend(div);
-    while ($("scenes").children.length > 6) $("scenes").lastChild.remove();
+    $("scenes").replaceChildren(div);
     // link this scene to the most recent thought at the same turn
     const idx = thoughts.findIndex((e) => e.turn === d.turn && e.sceneId == null);
     if (idx >= 0) thoughts[idx].sceneId = d.id;
@@ -687,6 +686,7 @@ const H = {
     const hits = (d.hits || []).map((h) => `<li>#${h.scene} <b>${h.sim.toFixed(3)}</b>${h.noted ? ' <span class="noted">[noted]</span>' : ""} ${esc(h.desc)}</li>`).join("");
     const div = document.createElement("div"); div.className = "recall";
     div.innerHTML = `<div class="small"><span class="ts">${t(ts)}</span> <span class="q">“${esc(d.query)}”</span> · ${d.entityHits} entity hit(s)</div><ol>${hits}</ol>`;
+    $("recall-empty")?.remove();
     $("recalls").prepend(div);
     while ($("recalls").children.length > 4) $("recalls").lastChild.remove();
   },

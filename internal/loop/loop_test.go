@@ -159,8 +159,19 @@ func TestForwardNotesAnchorRecall(t *testing.T) {
 	if o := h.Step(ctx, DropAnchor, map[string]string{"title": "again", "observation": "again"}); !strings.Contains(o.Text, "SKIPPED") {
 		t.Fatalf("dedup: %q", o.Text)
 	}
+	_, recallEvents, cancel := h.Bus.Subscribe()
+	defer cancel()
 	if o := h.Step(ctx, Recall, map[string]string{"query": "a place called MODI"}); !strings.Contains(o.Text, "exact") {
 		t.Fatalf("recall entity: %q", o.Text)
+	}
+	select {
+	case event := <-recallEvents:
+		data, ok := event.Data.(map[string]any)
+		if event.Kind != events.KindRecall || !ok || data["query"] != "a place called MODI" {
+			t.Fatalf("recall event: %+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("successful recall did not publish a dashboard event")
 	}
 	if o := h.Step(ctx, GoForward, nil); !strings.Contains(o.Text, "Walked") {
 		t.Fatalf("second forward: %q", o.Text)
