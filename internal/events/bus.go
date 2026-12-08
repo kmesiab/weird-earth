@@ -10,17 +10,18 @@ import (
 
 // Event kinds.
 const (
-	KindFrame   = "frame"   // {image: base64 jpeg, camera}
-	KindCamera  = "camera"  // camera pose changed
-	KindScene   = "scene"   // Gemini structured output for a scene
-	KindNote    = "note"    // take_notes entry
-	KindThought = "thought" // public field notes (delta tokens or full)
-	KindTool    = "tool"    // a tool call and its result
-	KindVisit   = "visit"   // a panorama was visited (map path)
-	KindAnchor  = "anchor"  // a captain's-log entry landed
-	KindRecall  = "recall"  // recall query + hits
-	KindStats   = "stats"   // memory stats
-	KindHistory = "history" // prior-session visits/anchors/notes loaded from memory at startup
+	KindFrame     = "frame"     // {image: base64 jpeg, camera}
+	KindCamera    = "camera"    // camera pose changed
+	KindScene     = "scene"     // Gemini structured output for a scene
+	KindNote      = "note"      // take_notes entry
+	KindThought   = "thought"   // public field notes (delta tokens or full)
+	KindReasoning = "reasoning" // model chain-of-thought (delta tokens or full)
+	KindTool      = "tool"      // a tool call and its result
+	KindVisit     = "visit"     // a panorama was visited (map path)
+	KindAnchor    = "anchor"    // a captain's-log entry landed
+	KindRecall    = "recall"    // recall query + hits
+	KindStats     = "stats"     // memory stats
+	KindHistory   = "history"   // prior-session visits/anchors/notes loaded from memory at startup
 )
 
 type Event struct {
@@ -46,7 +47,7 @@ func (b *Bus) Publish(kind string, data any) {
 	e := Event{Kind: kind, TS: time.Now(), Data: data}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if kind != KindThought || isFull(data) { // token deltas aren't replayed
+	if kind != KindThought && kind != KindReasoning || isFull(data) { // token deltas aren't replayed
 		b.history = append(b.history, e)
 		if len(b.history) > b.keep {
 			b.history = b.history[len(b.history)-b.keep:]

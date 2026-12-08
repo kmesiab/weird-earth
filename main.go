@@ -59,7 +59,7 @@ func run(ctx context.Context, argv []string) error {
 	seed := fl.String("seed", "", "starting address (random when unset)")
 	dbPath := fl.String("db", "/workspace/weird-earth/memory.db", "sqlite-vec memory DB")
 	dataDir := fl.String("data", "/workspace/weird-earth", "frames and journal")
-	visionModel := fl.String("vision-model", "google/gemini-3.5-flash", "OpenRouter vision model (single structured pass)")
+	visionModel := fl.String("vision-model", "qwen/qwen4-35b-a3b", "OpenRouter vision model (single structured pass)")
 	embedModel := fl.String("embed-model", "openai/text-embedding-3-small", "OpenRouter embedding model")
 	embedDim := fl.Int("embed-dim", 1536, "embedding dimension")
 	driverModel := fl.String("driver-model", "nvidia/nemotron-3.5-super-vl:free", "OpenRouter tool-calling model for -driver llm")
