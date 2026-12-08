@@ -6,8 +6,6 @@ It perceives only through pictures it takes, moves with a handful of simple verb
 
 This is the Street View port of the "human harness" robot-body experiment: same idea (a mind with a tiny action vocabulary and no direct world access), but the body is a Street View camera and the backend executes the verbs.
 
-<img alt="The weird-earth captain's console during a session: Live view, Agent thought, Map, Scene output, Notes feed, and Memory." src="docs/images/dashboard-full.png" width="960">
-
 ## The loop
 
 ```
@@ -66,29 +64,19 @@ The captain's log is stored only in SQLite. Each `anchors` row stores its title,
 
 `http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Tabs: Live (current frame, public field note, map, latest scene, memory) · Journey (searchable field notes, actions, visits, notes, and anchors) · Summary (searchable captain's-log entries).
 
-![Live dashboard with a public field note](docs/images/dashboard-public-field-note.png)
+These screenshots were captured directly from the running dashboard:
 
-The current panorama-first layout keeps public narration over the frame and the numbered walking route in a compact side map:
+![Live dashboard with a Street View panorama, public field note, and compact numbered walking map](docs/images/dashboard-live-panorama.png)
 
-![Panorama-first dashboard with public narration and numbered walking map](docs/images/dashboard-panorama-explorer-ux.png)
+![Journey tab showing the chronological field-note and action timeline](docs/images/dashboard-journey-panorama.png)
 
-The screenshots below use fixture data to show the redesigned tabs:
-
-![Live dashboard](docs/images/dashboard-live-redesign.png)
-
-![Journey history](docs/images/dashboard-journey-redesign.png)
-
-![Captain's log summary](docs/images/dashboard-summary-redesign.png)
+![Summary tab showing saved discoveries with their scene images and field notes](docs/images/dashboard-summary-panorama.png)
 
 The **Live** tab streams the current public field note and frame. **Journey** is a searchable timeline of field notes, moves, notes, tool calls, and log entries; selecting a field note returns to its frame and map location. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each field note so you can read it before the agent moves on.
 
-Live view is the current Street View frame and the pose line under it: pano id, heading, pitch, fov, and the photo credit.
-
-<img alt="Live view panel showing the Street View photo, captioned with the pano id, heading, pitch, field of view, and photographer credit." src="docs/images/live-view-panel.png" width="720">
+Live view presents the current Street View frame and public field note beside the compact route map. Expand **Scene details** for the pano id, camera pose, and photo credit.
 
 The map is [MapLibre GL JS](https://maplibre.org/), loaded pinned from the unpkg CDN (`maplibre-gl@6.21.0`, the ES module and the CSS, no key). It renders [OpenFreeMap](https://openfreemap.org/)'s hosted Liberty vector style at `https://tiles.openfreemap.org/styles/liberty`. The stack is fully keyless: no registration and no tile-provider key. The walking map shows numbered visited steps, walked route segments, jump markers, current position, and anchor markers. If the map cannot load, it shows an unavailable state while the rest of the dashboard remains live on the same SSE stream.
-
-<img alt="Map panel showing the walked path, visit points, and anchor markers." src="docs/images/map-panel-closeup.png" width="576">
 
 ## Quickstart (Docker)
 
