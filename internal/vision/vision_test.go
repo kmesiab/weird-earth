@@ -11,7 +11,7 @@ import (
 	"github.com/kmesiab/weird-earth/internal/llm"
 )
 
-func TestLLMPerceiverExcludesReasoningAndParsesContent(t *testing.T) {
+func TestLLMPerceiverDisablesReasoningAndParsesContent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Reasoning map[string]any `json:"reasoning"`
@@ -20,8 +20,8 @@ func TestLLMPerceiverExcludesReasoningAndParsesContent(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
 		}
-		if req.Reasoning["exclude"] != true {
-			t.Errorf("reasoning config = %#v; want reasoning excluded", req.Reasoning)
+		if req.Reasoning["enabled"] != false {
+			t.Errorf("reasoning config = %#v; want reasoning disabled", req.Reasoning)
 		}
 		if req.MaxTokens != 2048 {
 			t.Errorf("max_tokens = %d; want configured value 2048", req.MaxTokens)

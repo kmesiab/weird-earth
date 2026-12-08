@@ -58,16 +58,15 @@ func (p *LLMPerceiver) Perceive(ctx context.Context, jpeg []byte) (Perception, e
 	m, err := p.C.Chat(ctx, llm.ChatRequest{
 		Model: p.Model, MaxTokens: maxTokens, Temperature: &t,
 		ResponseFormat: map[string]any{"type": "json_object"},
-		// Hidden reasoning still uses the output budget on reasoning-capable models.
-		Reasoning: map[string]any{"exclude": true},
-		Messages:  []llm.Message{{Role: "user", Content: []llm.Part{{Type: "text", Text: perceivePrompt}, llm.JPEGPart(jpeg)}}},
+		Reasoning:      map[string]any{"enabled": false},
+		Messages:       []llm.Message{{Role: "user", Content: []llm.Part{{Type: "text", Text: perceivePrompt}, llm.JPEGPart(jpeg)}}},
 	})
 	if err != nil {
 		return Perception{}, err
 	}
 	content, ok := m.Content.(string)
 	if !ok || strings.TrimSpace(content) == "" {
-		return Perception{}, fmt.Errorf("vision model %q returned no visible content (finish_reason=%q, completion_tokens=%d, reasoning_tokens=%d); check image/JSON support and increase -vision-max-tokens if reasoning exhausted the response budget", p.Model, m.FinishReason, m.CompletionTokens, m.ReasoningTokens)
+		return Perception{}, fmt.Errorf("vision model %q returned no visible content (finish_reason=%q, completion_tokens=%d, reasoning_tokens=%d); check image/JSON support and the -vision-max-tokens budget", p.Model, m.FinishReason, m.CompletionTokens, m.ReasoningTokens)
 	}
 	p.Raw = content
 	return ParseRaw(p.Raw)
