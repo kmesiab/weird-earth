@@ -147,7 +147,7 @@ A small always-on host is an AWS Lightsail 2 GB bundle (`small_3_0`: 2 vCPU / 2 
 
 ## API cost
 
-Driver (thought + tool selection) defaults to OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`; Gemini `google/gemini-3.5-flash` is used only for scene vision. The free route is subject to provider rate limits and availability. Internal reasoning is requested but excluded from model responses; the dashboard displays the model's concise, user-facing field note, not private chain-of-thought. Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
+Driver (thought + tool selection) defaults to OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`; scene vision (`take_picture`) defaults to the cheap paid `qwen/qwen4-35b-a3b` ($0.06/M input, $0.36/M output), which supports JSON output and avoids the free-tier rate limits that throttle the free vision models. Both are independently configurable with `-driver-model` and `-vision-model` so you can use a different (paid or free) model for each. The driver's chain-of-thought is streamed to the terminal and dashboard as it reasons through each turn. Embeddings use `-embed-model` (default `openai/text-embedding-3-small`). Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
 
 ## Terms
 

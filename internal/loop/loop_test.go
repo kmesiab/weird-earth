@@ -195,7 +195,7 @@ func TestLLMDriverPublishesOnlyPublicFieldNotes(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
 		}
-		if req.Reasoning["enabled"] != true || req.Reasoning["exclude"] != true {
+		if req.Reasoning["enabled"] != true || req.Reasoning["exclude"] != false {
 			t.Errorf("reasoning request = %#v", req.Reasoning)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -206,7 +206,7 @@ func TestLLMDriverPublishesOnlyPublicFieldNotes(t *testing.T) {
 	defer server.Close()
 	client := llm.NewOpenRouter("test")
 	client.BaseURL, client.HTTP = server.URL, server.Client()
-	history, events, cancel := h.Bus.Subscribe()
+	history, evCh, cancel := h.Bus.Subscribe()
 	defer cancel()
 	if len(history) != 0 {
 		t.Fatalf("unexpected starting events: %#v", history)
@@ -215,15 +215,24 @@ func TestLLMDriverPublishesOnlyPublicFieldNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fieldNote string
-	for range 3 {
-		event := <-events
+	seenReasoning := false
+	for i := 0; i < 10; i++ {
+		event := <-evCh
 		data := event.Data.(map[string]any)
+		if event.Kind == events.KindReasoning {
+			seenReasoning = true
+			continue
+		}
 		if _, exists := data["reasoning"]; exists {
-			t.Fatalf("private reasoning was published: %#v", data)
+			t.Fatalf("private reasoning was published in thought event: %#v", data)
 		}
 		if data["final"] == true {
 			fieldNote, _ = data["text"].(string)
+			break
 		}
+	}
+	if !seenReasoning {
+		t.Fatalf("no reasoning events were published")
 	}
 	if fieldNote != "I notice an unusual doorway and want to inspect it." {
 		t.Fatalf("public field note = %q", fieldNote)
