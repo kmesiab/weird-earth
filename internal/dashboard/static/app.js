@@ -58,6 +58,9 @@ function collectNarration(event) {
   if (event.start) {
     narration.text = "";
     narration.offset = 0;
+    narration.queue = [];
+    clearTimeout(narrationTimer);
+    narrationTimer = undefined;
     streamActive = true;
     // Only show the thinking bubble while in live mode.
     if (liveMode) setThinkingBubble(true);
