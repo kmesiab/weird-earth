@@ -4,6 +4,8 @@ An LLM wanders Google Street View with no destination, looking for **strange, cu
 
 It perceives only through pictures it takes, moves with a handful of simple verbs, remembers where it has been and what it has seen, and when something is genuinely odd it **drops anchor**: the frame and a written observation are saved as a captain's-log entry in SQLite. A live dashboard shows its current frame, public field notes, actions, and walking route.
 
+![Live dashboard with a Street View panorama, public field note, and compact numbered walking map](docs/images/dashboard-live-panorama.png)
+
 This is the Street View port of the "human harness" robot-body experiment: same idea (a mind with a tiny action vocabulary and no direct world access), but the body is a Street View camera and the backend executes the verbs.
 
 ## The loop
