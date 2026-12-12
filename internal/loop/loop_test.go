@@ -176,8 +176,102 @@ func TestForwardNotesAnchorRecall(t *testing.T) {
 	if o := h.Step(ctx, GoForward, nil); !strings.Contains(o.Text, "Walked") {
 		t.Fatalf("second forward: %q", o.Text)
 	}
-	if o := h.Step(ctx, TakePicture, nil); !strings.Contains(o.Text, "SALIENT") || !strings.Contains(o.Text, "FAMILIAR") {
-		t.Fatalf("expected shared-name + familiar flags: %q", o.Text)
+	if o := h.Step(ctx, TakePicture, nil); !strings.Contains(o.Text, "SCENE NOVELTY: FAMILIAR") || !strings.Contains(o.Text, "RECURRING NAME") || strings.Contains(o.Text, "SALIENT") {
+		t.Fatalf("expected familiar scene with recurring-name context, not salience: %q", o.Text)
+	}
+}
+
+func TestSceneNoveltyComesFromEmbeddingSimilarity(t *testing.T) {
+	tests := []struct {
+		name      string
+		matches   []memory.Hit
+		available bool
+		revisit   int
+		want      string
+		wantVisit int
+	}{
+		{name: "no prior scenes", available: true, want: sceneNovel},
+		{name: "low similarity", matches: []memory.Hit{{Similarity: 0.79}}, available: true, want: sceneNovel},
+		{name: "threshold similarity", matches: []memory.Hit{{Similarity: 0.80}}, available: true, want: sceneFamiliar},
+		{name: "same panorama remains embedding-novel", matches: []memory.Hit{{Similarity: 0.2}}, available: true, revisit: 1, want: sceneNovel, wantVisit: 1},
+		{name: "memory unavailable", available: false, want: sceneUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := assessNovelty(tt.matches, tt.available, tt.revisit, 0.80)
+			if got.status != tt.want {
+				t.Fatalf("assessment = %q; want %q", got.status, tt.want)
+			}
+			if got.revisit != tt.wantVisit {
+				t.Fatalf("revisit count = %d; want %d", got.revisit, tt.wantVisit)
+			}
+		})
+	}
+}
+
+func TestRecurringNameDoesNotSuppressNovelty(t *testing.T) {
+	sc := &memory.Scene{ID: 2, Description: "A new scene with an old shop name."}
+	n := sceneNotes{
+		shared:     []memory.EntityHit{{Entity: "MODI", Match: "exact", SceneID: 1}},
+		assessment: assessNovelty(nil, true, 0, 0.80),
+	}
+	text := sceneText(sc, n)
+	if !strings.Contains(text, "SCENE NOVELTY: NOVEL") || !strings.Contains(text, "RECURRING NAME") || strings.Contains(text, "SALIENT") {
+		t.Fatalf("recurring name changed novelty assessment: %q", text)
+	}
+}
+
+func TestSystemPromptUsesEngineNoveltyAssessment(t *testing.T) {
+	for _, phrase := range []string{"Treat NOVEL as a salience candidate", "A RECURRING NAME is context only", "If memory is UNKNOWN, do not assume the scene is new"} {
+		if !strings.Contains(SystemPrompt, phrase) {
+			t.Errorf("system prompt missing %q", phrase)
+		}
+	}
+	if strings.Contains(SystemPrompt, "SALIENT — follow it up") {
+		t.Fatal("system prompt still treats repeated names as salient")
+	}
+}
+
+func TestLLMDriverReceivesEngineNoveltyAssessment(t *testing.T) {
+	h := newHarness(t)
+	if obs := h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"}); strings.HasPrefix(obs.Text, "ERROR:") {
+		t.Fatal(obs.Text)
+	}
+
+	requests := 0
+	var toolResult string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if requests == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"picture-1\",\"function\":{\"name\":\"take_picture\",\"arguments\":\"{}\"}}]}}]}\n\n" + "data: [DONE]\n\n"))
+			return
+		}
+		for _, m := range req.Messages {
+			if m.Role == "tool" {
+				toolResult, _ = m.Content.(string)
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"I will keep exploring.\"}}]}\n\n" + "data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	client := llm.NewOpenRouter("test")
+	client.BaseURL, client.HTTP = server.URL, server.Client()
+	if err := (LLMDriver{C: client, Model: "fixture-model", MaxTurns: 2}).Run(context.Background(), h, ""); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || !strings.Contains(toolResult, "SCENE NOVELTY: NOVEL") {
+		t.Fatalf("model did not receive the engine assessment (requests=%d, tool result=%q)", requests, toolResult)
 	}
 }
 
