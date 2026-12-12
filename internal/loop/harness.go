@@ -161,9 +161,39 @@ func (h *Harness) activeScene(cam *Camera) *memory.Scene {
 }
 
 type sceneNotes struct {
-	familiar []memory.Hit
-	shared   []memory.EntityHit
-	revisit  int
+	shared     []memory.EntityHit
+	assessment sceneAssessment
+}
+
+type sceneAssessment struct {
+	status        string
+	matches       []memory.Hit
+	familiarCount int
+	revisit       int
+	threshold     float64
+}
+
+const (
+	sceneNovel    = "NOVEL"
+	sceneFamiliar = "FAMILIAR"
+	sceneUnknown  = "UNKNOWN"
+)
+
+func assessNovelty(matches []memory.Hit, available bool, revisit int, threshold float64) sceneAssessment {
+	a := sceneAssessment{status: sceneUnknown, matches: matches, revisit: revisit, threshold: threshold}
+	if !available {
+		return a
+	}
+	a.status = sceneNovel
+	for i, match := range matches {
+		if match.Similarity >= threshold {
+			a.familiarCount++
+			if i == 0 {
+				a.status = sceneFamiliar
+			}
+		}
+	}
+	return a
 }
 
 // capture: Static image -> disk -> one Gemini pass -> weather/region -> embed -> kNN -> store.
@@ -207,22 +237,19 @@ func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []by
 	if err != nil {
 		return nil, nil, n, fmt.Errorf("embed: %w", err)
 	}
-	if hits, err := h.Mem.Similar(vec, 3, 0); err == nil {
-		for _, x := range hits {
-			if x.Similarity >= h.Cfg.FamiliarSimilarity {
-				n.familiar = append(n.familiar, x)
-			}
-		}
+	hits, err := h.Mem.Similar(vec, 3, 0)
+	if err != nil {
+		h.logf("    memory similarity unavailable: %v", err)
 	}
 	if err := h.Mem.InsertScene(sc, vec); err != nil {
 		return nil, nil, n, err
 	}
 	n.shared, _ = h.Mem.SharedEntities(sc.ID, sc.Entities)
-	n.revisit = h.Mem.SceneCountAtPano(cam.Pano) - 1
+	n.assessment = assessNovelty(hits, err == nil, h.Mem.SceneCountAtPano(cam.Pano)-1, h.Cfg.FamiliarSimilarity)
 	h.lastScene, h.lastImg, h.lastVec, h.lastPose = sc, img, vec, *cam
 	h.Bus.Publish(events.KindScene, map[string]any{"id": sc.ID, "pano": sc.PanoID, "lat": sc.Lat, "lng": sc.Lon,
 		"structured": p, "weather": sc.Weather, "region": sc.Region, "note": sc.Note,
-		"familiar": len(n.familiar), "shared": len(n.shared)})
+		"familiar": n.assessment.familiarCount, "shared": len(n.shared)})
 	return sc, img, n, nil
 }
 
@@ -234,22 +261,33 @@ func sceneText(sc *memory.Scene, n sceneNotes) string {
 		names[i] = fmt.Sprintf("%s [%s]", e.Text, e.Type)
 	}
 	fmt.Fprintf(&b, "Named things: %s\nObjects: %s\nRegion: %s | Weather: %s\n", orNone(names), orNone(sc.Objects), sc.Region, sc.Weather)
-	for _, f := range n.familiar {
-		fmt.Fprintf(&b, "FAMILIAR (similarity %.2f): you've seen something like this before — scene #%d, %.0f m away: %s\n",
-			f.Similarity, f.Scene.ID, geo.HaversineM(sc.Lat, sc.Lon, f.Scene.Lat, f.Scene.Lon), clip(f.Scene.Description, 160))
+	fmt.Fprintf(&b, "SCENE NOVELTY: %s", n.assessment.status)
+	if n.assessment.status == sceneUnknown {
+		b.WriteString(" — embedding memory could not be queried; do not assume this scene is new.\n")
+	} else if len(n.assessment.matches) == 0 {
+		b.WriteString(" — no prior scene embeddings to compare against. Treat this as a curiosity candidate: inspect what is distinct, but novelty alone does not make it worth logging.\n")
+	} else {
+		closest := n.assessment.matches[0]
+		fmt.Fprintf(&b, " — closest prior scene #%d has full-scene embedding similarity %.2f (familiar threshold %.2f).",
+			closest.Scene.ID, closest.Similarity, n.assessment.threshold)
+		if n.assessment.status == sceneNovel {
+			b.WriteString(" Treat novelty as a curiosity candidate: inspect what is distinct, but novelty alone does not make it worth logging.")
+		}
+		b.WriteByte('\n')
+	}
+	for _, match := range n.assessment.matches {
+		fmt.Fprintf(&b, "MEMORY MATCH (similarity %.2f): scene #%d, %.0f m away: %s\n",
+			match.Similarity, match.Scene.ID, geo.HaversineM(sc.Lat, sc.Lon, match.Scene.Lat, match.Scene.Lon), clip(match.Scene.Description, 160))
 	}
 	seen := map[int64]bool{}
 	for _, s := range n.shared {
 		if !seen[s.SceneID] {
 			seen[s.SceneID] = true
-			fmt.Fprintf(&b, "SALIENT: this shares the name '%s' (%s match) with scene #%d you saw before.\n", s.Entity, s.Match, s.SceneID)
+			fmt.Fprintf(&b, "RECURRING NAME: '%s' (%s match) also appeared in scene #%d; name recurrence is context, not scene novelty.\n", s.Entity, s.Match, s.SceneID)
 		}
 	}
-	if n.revisit > 0 {
-		fmt.Fprintf(&b, "MEMORY: you have photographed this panorama %d time(s) before.\n", n.revisit)
-	}
-	if len(n.familiar) == 0 && len(seen) == 0 && n.revisit == 0 {
-		b.WriteString("NOVEL: nothing in memory resembles this scene.\n")
+	if n.assessment.revisit > 0 {
+		fmt.Fprintf(&b, "PANORAMA REVISIT: photographed this exact panorama %d time(s) before; separate from embedding-based scene novelty.\n", n.assessment.revisit)
 	}
 	return b.String()
 }
