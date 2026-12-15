@@ -379,3 +379,24 @@ func TestWalker_Walk_RecoversLinksAfterProbe(t *testing.T) {
 		t.Fatalf("stop=%s (%s) end=%s hops=%+v; want intersection stop at p3", res.Stop, res.Detail, res.End.ID, res.Hops)
 	}
 }
+
+// The start's Tiles request is the client's first. A transient HTTP 500 there
+// must not switch Tiles off for the rest of the walk: the probe hop to p1 asks
+// Tiles again, sees the side road, and stops at the intersection.
+func TestWalker_Walk_FirstTilesFailureStillStopsAtIntersection(t *testing.T) {
+	w := newWorld(t)
+	w.road("p", 90, even(4, 12)...)
+	p1 := w.g.Pano("p1")
+	lat, lng := geo.Project(p1.Lat, p1.Lon, 0, 12)
+	w.g.AddPano("side", lat, lng)
+	w.g.Link("p1", "side")
+
+	w.g.FailTilesMetadata("p0")
+	res, err := w.walker(DefaultConfig()).Walk(context.Background(), Request{From: w.g.Pano("p0"), Heading: 90, DistanceM: 200, StopAtIntersection: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stop != Intersection || res.End.ID != "p1" || math.Abs(res.CoveredM-12) > 0.5 {
+		t.Fatalf("stop=%s (%s) end=%s covered=%.1f hops=%+v; want intersection stop at p1 after 12 m", res.Stop, res.Detail, res.End.ID, res.CoveredM, res.Hops)
+	}
+}
