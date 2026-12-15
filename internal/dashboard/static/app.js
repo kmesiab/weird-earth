@@ -510,6 +510,31 @@ function onMapLoad() {
   map.resize();
   if (position) map.jumpTo({ center: position.geometry.coordinates });
 }
+// MapLibre fires "error" for every failed resource, including one cancelled or
+// failed tile or sprite request. Only a startup failure (the style never loaded)
+// is fatal, and even then bootMap is retried with backoff before giving up.
+const MAP_BOOT_MAX_RETRIES = 4;
+let mapBootRetries = 0;
+function onMapError(m, err) {
+  if (m !== map) return;            // stale event from a map we already replaced
+  if (mapReady || (err && err.tile)) return; // after load, or a single tile: keep the map
+  let styleLoaded = false;
+  try { styleLoaded = m.isStyleLoaded() || !!m.getStyle(); } catch (_) {}
+  if (styleLoaded) return;         // style arrived; later resource errors (TileJSON, sprites) are not fatal
+  retryMapBoot();
+}
+function retryMapBoot() {
+  const old = map;
+  map = null;
+  mapReady = false;
+  if (old) { try { old.remove(); } catch (_) {} }
+  if (mapBootRetries >= MAP_BOOT_MAX_RETRIES) { mapUnavailable(); return; }
+  const delay = 300 * 2 ** mapBootRetries;
+  mapBootRetries++;
+  const el = $("map");
+  el.classList.remove("map-unavailable");
+  setTimeout(bootMap, delay);
+}
 async function bootMap() {
   try {
     const { Map, Marker, NavigationControl, Popup } = await import("https://unpkg.com/maplibre-gl@6.21.0/dist/maplibre-gl.mjs");
@@ -522,10 +547,10 @@ async function bootMap() {
     });
     map.addControl(new NavigationControl(), "top-left");
     map.on("load", onMapLoad);
-    map.on("error", (err) => { console.error("map error", err); mapUnavailable(); });
+    map.on("error", (err) => { console.error("map error", err); onMapError(map, err); });
   } catch (err) {
     console.error(err);
-    mapUnavailable();
+    retryMapBoot();
   }
 }
 
