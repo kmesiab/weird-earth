@@ -27,7 +27,7 @@ Use this workflow for every code or documentation change delivered by pull reque
 - If a required check cannot run locally, say so and rely on the remote check; never mark a skipped check as passed.
 - If remote CI, GitHub, permissions, or the check service is unavailable, keep the PR draft and report the specific blocker. Do not present it as complete.
 - Do not bypass failing checks, lower coverage, or remove a check to get a green result without the user's explicit direction.
-- Never run real exploration, paid API calls, or mutate persistent data as verification unless explicitly authorized; use isolated fixtures instead.
+- Do not run live exploration, incur API charges, or mutate existing application data without explicit authorization. Report blocked runtime verification. Never substitute a simulation or count a unit or provider-contract test as an end-to-end run.
 
 ## Final response
 
