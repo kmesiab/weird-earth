@@ -400,3 +400,23 @@ func TestWalker_Walk_FirstTilesFailureStillStopsAtIntersection(t *testing.T) {
 		t.Fatalf("stop=%s (%s) end=%s covered=%.1f hops=%+v; want intersection stop at p1 after 12 m", res.Stop, res.Detail, res.End.ID, res.CoveredM, res.Hops)
 	}
 }
+
+// With Tiles unavailable every hop is a probe. After the first hop the probe
+// must honour ContinueTurnDeg (45°): a panorama 60° off the travel bearing is
+// not the road ahead, so the walk ends at p1 instead of turning onto it.
+func TestWalker_Walk_ProbeHonoursContinueTurnLimit(t *testing.T) {
+	w := newWorld(t)
+	w.g.DisableTiles()
+	w.road("p", 90, 10)
+	p1 := w.g.Pano("p1")
+	lat, lng := geo.Project(p1.Lat, p1.Lon, 30, 10)
+	w.g.AddPano("off", lat, lng)
+
+	res, err := w.walker(DefaultConfig()).Walk(context.Background(), Request{From: w.g.Pano("p0"), Heading: 90, DistanceM: 200, StopAtIntersection: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stop != CoverageGap || res.End.ID != "p1" || len(res.Hops) != 1 {
+		t.Fatalf("stop=%s (%s) end=%s hops=%+v; want coverage-gap at p1 after one hop", res.Stop, res.Detail, res.End.ID, res.Hops)
+	}
+}

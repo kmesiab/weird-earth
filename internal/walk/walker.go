@@ -278,7 +278,7 @@ type candidate struct {
 // choose picks the next panorama from cur, or returns the reason there is none.
 func (w *Walker) choose(ctx context.Context, cur cursor, travel, limit float64) (candidate, Mode, Reason, string) {
 	if !cur.known {
-		return w.probe(ctx, cur, travel)
+		return w.probe(ctx, cur, travel, limit)
 	}
 	if len(cur.node.Links) == 0 {
 		return candidate{}, "", DeadEnd, "the link graph has no panorama beyond this one"
@@ -310,14 +310,15 @@ func (w *Walker) choose(ctx context.Context, cur cursor, travel, limit float64) 
 }
 
 // probe is the no-links fallback: look for a panorama straight ahead at growing offsets.
-func (w *Walker) probe(ctx context.Context, cur cursor, travel float64) (candidate, Mode, Reason, string) {
+// limit is the same turn limit the link path uses for this hop.
+func (w *Walker) probe(ctx context.Context, cur cursor, travel, limit float64) (candidate, Mode, Reason, string) {
 	for _, d := range w.cfg.ProbeDistancesM {
 		lat, lng := geo.Project(cur.node.Lat, cur.node.Lon, travel, d)
 		p, err := w.loc.Resolve(ctx, fmt.Sprintf("%.7f,%.7f", lat, lng), "", w.cfg.ProbeRadiusM)
 		if err != nil || p.ID == cur.node.ID || p.ID == cur.prev {
 			continue
 		}
-		if geo.AngleDiff(geo.Bearing(cur.node.Lat, cur.node.Lon, p.Lat, p.Lon), travel) <= w.cfg.FirstTurnDeg {
+		if geo.AngleDiff(geo.Bearing(cur.node.Lat, cur.node.Lon, p.Lat, p.Lon), travel) <= limit {
 			return candidate{Node: streetview.Node{Pano: p}}, ModeProbe, "", ""
 		}
 	}
