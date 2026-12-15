@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,8 +53,7 @@ type Client struct {
 	mu            sync.Mutex
 	session       string
 	sessionExpiry time.Time
-	tilesDisabled bool // Tiles never worked (not enabled / no access): stop trying
-	tilesWorked   bool
+	tilesDisabled bool // createSession was denied (Tiles not enabled / no access): stop trying
 }
 
 func New(key string, httpClient *http.Client) *Client {
@@ -219,7 +219,11 @@ func (c *Client) tilesSessionToken(ctx context.Context) (string, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("createSession HTTP %d: %.200s", resp.StatusCode, b)
+		err := fmt.Errorf("createSession HTTP %d: %.200s", resp.StatusCode, b)
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			err = fmt.Errorf("%w: %w", errTilesDenied, err)
+		}
+		return "", err
 	}
 	var s struct {
 		Session string `json:"session"`
@@ -236,6 +240,10 @@ func (c *Client) tilesSessionToken(ctx context.Context) (string, error) {
 	return c.session, nil
 }
 
+// errTilesDenied marks a createSession refusal (HTTP 401/403): the key cannot use
+// the Map Tiles API, so retrying on later steps would only spend requests.
+var errTilesDenied = errors.New("map tiles access denied")
+
 // Node is a panorama together with its outgoing road links: one Tiles metadata call
 // yields position, attribution and neighbours, so a multi-hop walk needs one call per hop.
 type Node struct {
@@ -245,38 +253,40 @@ type Node struct {
 
 // Node fetches position, copyright and links for panoID from the Tiles metadata endpoint.
 // ok=false means Tiles is unavailable (not enabled, transient failure, or unknown pano).
+// Only a denied session (Tiles not enabled for the key) switches Tiles off for the
+// client's lifetime; any other failure falls back for this step only.
 func (c *Client) Node(ctx context.Context, panoID string) (n Node, ok bool) {
 	if c.tilesDisabled {
 		return Node{}, false
 	}
 	tok, err := c.tilesSessionToken(ctx)
-	if err == nil {
-		var r reply
-		r, err = c.get(ctx, c.tilesURL(tilesMetaPath), url.Values{"session": {tok}, "key": {c.Key}, "panoId": {panoID}})
-		if err == nil && r.status == http.StatusOK {
-			var m struct {
-				PanoID    string  `json:"panoId"`
-				Lat       float64 `json:"lat"`
-				Lng       float64 `json:"lng"`
-				Copyright string  `json:"copyright"`
-				Date      string  `json:"date"`
-				Links     []Link  `json:"links"`
-			}
-			if json.Unmarshal(r.body, &m) == nil {
-				c.tilesWorked = true
-				id := m.PanoID
-				if id == "" {
-					id = panoID
-				}
-				return Node{Pano: Pano{ID: id, Lat: m.Lat, Lon: m.Lng, Copyright: m.Copyright, Date: m.Date}, Links: m.Links}, true
-			}
-		}
+	if errors.Is(err, errTilesDenied) {
+		c.tilesDisabled = true
+		return Node{}, false
 	}
-	if c.tilesWorked {
-		return Node{}, false // transient failure: fall back for this step only
+	if err != nil {
+		return Node{}, false
 	}
-	c.tilesDisabled = true
-	return Node{}, false
+	r, err := c.get(ctx, c.tilesURL(tilesMetaPath), url.Values{"session": {tok}, "key": {c.Key}, "panoId": {panoID}})
+	if err != nil || r.status != http.StatusOK {
+		return Node{}, false
+	}
+	var m struct {
+		PanoID    string  `json:"panoId"`
+		Lat       float64 `json:"lat"`
+		Lng       float64 `json:"lng"`
+		Copyright string  `json:"copyright"`
+		Date      string  `json:"date"`
+		Links     []Link  `json:"links"`
+	}
+	if json.Unmarshal(r.body, &m) != nil {
+		return Node{}, false
+	}
+	id := m.PanoID
+	if id == "" {
+		id = panoID
+	}
+	return Node{Pano: Pano{ID: id, Lat: m.Lat, Lon: m.Lng, Copyright: m.Copyright, Date: m.Date}, Links: m.Links}, true
 }
 
 // Links returns adjacent panoramas from the Tiles API. ok=false means Tiles is unavailable.
