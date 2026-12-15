@@ -11,7 +11,7 @@ This skill is **auto-loaded** for every OpenCode session. No setup is required b
 
 ## Prerequisites
 
-- The weird-earth server is running (e.g. `docker compose up` or the binary directly).
+- Start the real Weird Earth service using Docker Compose on a fresh test volume. Use only application-generated data and events. If the real service cannot run with authorized credentials, mark the dependent browser checks blocked.
 - `@playwright/cli` is installed globally: `npm install -g @playwright/cli`
 - Chromium is installed (handled by `playwright-cli install --skills=agents`).
 
