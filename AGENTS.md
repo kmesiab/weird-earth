@@ -19,16 +19,22 @@ These instructions apply to all work in this repository.
 - Use Docker for application builds and runtime/integration verification; follow the README's Docker Compose workflow where applicable.
 - Before Compose runs, copy the local ignored `.env` from the user's primary checkout into the worktree with permissions preserved (for example, `cp -p <primary-checkout>/.env .env`). Keep it ignored and never stage or print it.
 - Before starting containers, inspect the Compose configuration and understand its environment variables, persistent volumes, external API calls, and side effects. Never print or include secrets in logs, output, or PRs.
-- Do not trigger real exploration, paid API calls, or mutate persistent application data as a test unless the user has authorized it. Prefer isolated test data and mock services where possible.
+- Do not trigger real exploration, paid API calls, or mutate existing application data without explicit authorization. Use a fresh test volume for runtime verification.
 - Verify dashboard/browser changes with the Playwright MCP workflow. In this repository, `playwright-cli` is the terminal interface for Playwright MCP commands; use the commands documented by the Playwright skill. Check actual DOM/image state, console errors, and network failures rather than relying on a page load or screenshot alone.
 - Run the relevant automated tests and checks in addition to browser verification. Report pass/fail/blocked per check; never call an unrun or blocked test a pass.
+
+## Test the real application
+
+- Do not add simulation routes, demo modes, fake provider switches, or alternate app entry points for testing. This applies to tracked code and temporary local harnesses.
+- Keep test doubles inside automated unit or provider-contract tests. These tests do not verify the live provider, running app, or browser. For integration tests, run the actual components at the boundary being verified.
+- For end-to-end verification, start the production image locally with Docker Compose and exercise the affected path through the normal CLI, HTTP API, or browser UI, using real services where the path depends on them. Do not substitute a fixture server, inject SSE events, or script provider replies.
+- If Docker, credentials, service access, or authorization is missing, report the affected check as blocked. State what actually ran and what remains unverified.
 
 ## Verification before calling work done
 
 - Always run `go build ./...`, `go vet ./...`, and `go test ./...` after making code changes; all must pass.
 - If the change touches user-facing behavior (CLI flags, dashboard, vision, model routing), run the application locally and verify end-to-end: start the server, exercise the affected path, and confirm it works as expected.
 - Never claim verification succeeded if a test, build, or runtime check was not actually run or was blocked.
-- If a real-world test (paid API calls, live exploration) is required, confirm the user has authorized it before running; prefer isolated test data and mock services.
 
 ## Pull requests
 
