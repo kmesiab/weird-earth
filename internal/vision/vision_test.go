@@ -92,21 +92,3 @@ func TestParseRaw(t *testing.T) {
 		t.Fatalf("objects: %v", p.Objects)
 	}
 }
-
-func TestHashEmbedderSimilarity(t *testing.T) {
-	e := HashEmbedder{D: 256}
-	a, _ := e.Embed(context.Background(), "red house with a mural")
-	b, _ := e.Embed(context.Background(), "a red house mural")
-	c, _ := e.Embed(context.Background(), "vending machine in snow")
-	if cos(a, b) <= cos(a, c) {
-		t.Fatalf("expected related texts closer: %v vs %v", cos(a, b), cos(a, c))
-	}
-}
-
-func cos(a, b []float32) float64 {
-	var s float64
-	for i := range a {
-		s += float64(a[i] * b[i])
-	}
-	return s
-}

@@ -14,7 +14,8 @@ import (
 	"github.com/kmesiab/weird-earth/internal/events"
 )
 
-type logImages interface {
+// LogImages supplies stored captain's-log images to the dashboard.
+type LogImages interface {
 	AnchorImage(id int64) ([]byte, error)
 }
 
@@ -22,7 +23,7 @@ type logImages interface {
 var static embed.FS
 
 // Handler returns the dashboard mux.
-func Handler(bus *events.Bus, logs logImages) http.Handler {
+func Handler(bus *events.Bus, logs LogImages) http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /dashboard/", http.StripPrefix("/dashboard/", http.FileServerFS(sub)))

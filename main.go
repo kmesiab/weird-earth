@@ -88,16 +88,13 @@ func run(ctx context.Context, argv []string) error {
 	geo := geocode.Fallback{geocode.Google{Key: mapsKey, HTTP: httpc}, geocode.Nominatim{UserAgent: "weird-earth/0.1", HTTP: httpc}}
 	sv := streetview.New(mapsKey, httpc)
 
-	var vis loop.Vision = vision.StubPerceiver{}
-	var emb loop.Embedder = vision.HashEmbedder{D: *embedDim}
-	var or *llm.Client
-	if k := os.Getenv("OPENROUTER_API_KEY"); k != "" {
-		or = llm.NewOpenRouter(k)
-		vis = &vision.LLMPerceiver{C: or, Model: *visionModel, MaxTokens: *visionMaxTokens}
-		emb = vision.LLMEmbedder{C: or, Model: *embedModel, D: *embedDim}
-	} else {
-		log.Printf("WARNING: OPENROUTER_API_KEY not set: stub vision + hash embeddings")
+	orKey := os.Getenv("OPENROUTER_API_KEY")
+	if orKey == "" {
+		return errors.New("OPENROUTER_API_KEY is required (vision, embeddings and the -driver llm model)")
 	}
+	or := llm.NewOpenRouter(orKey)
+	var vis loop.Vision = &vision.LLMPerceiver{C: or, Model: *visionModel, MaxTokens: *visionMaxTokens}
+	var emb loop.Embedder = vision.LLMEmbedder{C: or, Model: *embedModel, D: *embedDim}
 
 	mem, err := memory.Open(*dbPath, emb.Name(), emb.Dim())
 	if err != nil {
@@ -131,9 +128,6 @@ func run(ctx context.Context, argv []string) error {
 	var runErr error
 	switch *driver {
 	case "llm":
-		if or == nil {
-			return errors.New("-driver llm needs OPENROUTER_API_KEY")
-		}
 		start := h.Step(ctx, loop.SearchAddress, map[string]string{"query": seedVal})
 		if h.Cam.Pano == "" {
 			runErr = fmt.Errorf("cannot start at %q: %s", seedVal, strings.TrimPrefix(start.Text, "ERROR: "))
@@ -150,7 +144,7 @@ func run(ctx context.Context, argv []string) error {
 	if runErr != nil {
 		log.Printf("session ended with error: %v", runErr)
 	} else {
-		log.Printf("session done: %d anchor(s) saved to SQLite; stats %v", h.Anchors, mem.Stats())
+		log.Printf("session done: %d anchor(s) saved to SQLite; stats %+v", h.Anchors, mem.Stats())
 	}
 	if *hold > 0 && *addr != "" {
 		log.Printf("holding dashboard for %s", *hold)
@@ -163,21 +157,48 @@ func run(ctx context.Context, argv []string) error {
 }
 
 var seedLocations = []string{
-	"Reykjavik, Iceland",
-	"Cape Town, South Africa",
-	"Marrakech, Morocco",
-	"Buenos Aires, Argentina",
-	"Queenstown, New Zealand",
-	"Vancouver, Canada",
-	"Lisbon, Portugal",
-	"Ushuaia, Argentina",
-	"Nuuk, Greenland",
-	"Hobart, Tasmania",
-	"Edinburgh, Scotland",
-	"Valparaiso, Chile",
-	"Kyoto, Japan",
-	"Petra, Jordan",
-	"Cusco, Peru",
+	"Nathan Road, Tsim Sha Tsui, Hong Kong",
+	"Silom Road, Bangkok, Thailand",
+	"Shijo-dori, Kyoto, Japan",
+	"Jalan Alor, Kuala Lumpur, Malaysia",
+	"Colaba Causeway, Mumbai, India",
+	"Connaught Place, New Delhi, India",
+	"Jalan Thamrin, Jakarta, Indonesia",
+	"Ayala Avenue, Makati, Philippines",
+	"Thamel Marg, Kathmandu, Nepal",
+	"Mall Road, Manali, India",
+	"Sheikh Zayed Road, Dubai, UAE",
+	"Hamra Street, Beirut, Lebanon",
+	"Gran Via, Madrid, Spain",
+	"Via del Corso, Rome, Italy",
+	"Damrak, Amsterdam, Netherlands",
+	"Rua Augusta, Lisbon, Portugal",
+	"Nevsky Prospekt, Saint Petersburg, Russia",
+	"Avenue Michel Croz, Chamonix, France",
+	"Storgata, Tromso, Norway",
+	"Kenyatta Avenue, Nairobi, Kenya",
+	"Allen Avenue, Ikeja, Lagos, Nigeria",
+	"Independence Avenue, Windhoek, Namibia",
+	"Swakopmund, Namibia",
+	"Robson Street, Vancouver, Canada",
+	"Banff Avenue, Banff, Alberta, Canada",
+	"Main Street, Moab, UT, USA",
+	"King Street, Honolulu, HI, USA",
+	"Madero Street, Mexico City, Mexico",
+	"Avenida Tulum, Tulum, Mexico",
+	"Old San Juan, San Juan, Puerto Rico",
+	"Avenida Paulista, Sao Paulo, Brazil",
+	"Avenida Atlantica, Copacabana, Rio de Janeiro, Brazil",
+	"Paseo Ahumada, Santiago, Chile",
+	"Calle de la Ronda, Quito, Ecuador",
+	"La Paz, Bolivia",
+	"Calle de la Moneda, Cartagena, Colombia",
+	"Avenida San Martin, Ushuaia, Argentina",
+	"George Street, Sydney, NSW, Australia",
+	"Salamanca Place, Hobart, Tasmania",
+	"Shotover Street, Queenstown, New Zealand",
+	"Mitchell Street, Darwin, Australia",
+	"Esplanade, Cairns, Australia",
 }
 
 func randomSeed() string {

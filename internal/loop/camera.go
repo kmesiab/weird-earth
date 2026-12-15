@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/kmesiab/weird-earth/internal/geo"
+	"github.com/kmesiab/weird-earth/internal/policy"
+	"github.com/kmesiab/weird-earth/internal/walk"
 )
 
 // Camera is the explorer's pose. Lat/Lng always mirror the current pano.
@@ -22,18 +24,24 @@ type Config struct {
 	PitchStep           float64 // degrees per pan_up/pan_down
 	FOVStep             float64 // degrees per zoom_in/zoom_out
 	MinFOV, MaxFOV      float64
-	MaxForwardTurn      float64 // go_forward refuses links further than this off-heading
-	SearchRadiusM       int     // Static metadata radius when snapping a geocode to a pano
-	FamiliarSimilarity  float64 // surface "you've seen something like this before"
-	DuplicateSimilarity float64 // drop_anchor treats as an already-logged oddity
-	JournalPath         string  // take_notes scratchpad
-	FrameDir            string  // where captured JPEGs go
+	MaxForwardTurn      float64                          // go_forward refuses links further than this off-heading
+	SearchRadiusM       int                              // Static metadata radius when snapping a geocode to a pano
+	FamiliarSimilarity  float64                          // visual cosine at or above this is FAMILIAR
+	DuplicateSimilarity float64                          // visual cosine at or above this is the same logged oddity
+	RevisitMeters       float64                          // same panorama, or a scene this close, is a place revisit
+	LoopDetecting       policy.LoopDetectingPolicyConfig // when the LOOP hint fires
+	JournalPath         string                           // take_notes scratchpad
+	FrameDir            string                           // where captured JPEGs go
+	Walk                walk.Config
+	Forward             ForwardConfig
 }
 
 func DefaultConfig() Config {
 	return Config{TurnStep: 90, PitchStep: 30, FOVStep: 20, MinFOV: 20, MaxFOV: 120, MaxForwardTurn: 67.5,
-		SearchRadiusM: 50, FamiliarSimilarity: 0.80, DuplicateSimilarity: 0.92,
-		JournalPath: "/workspace/weird-earth/journal.md", FrameDir: "/workspace/weird-earth/frames"}
+		SearchRadiusM: 50, FamiliarSimilarity: 0.80, DuplicateSimilarity: 0.92, RevisitMeters: 12,
+		LoopDetecting: policy.DefaultLoopDetectingPolicyConfig(),
+		JournalPath:   "/workspace/weird-earth/journal.md", FrameDir: "/workspace/weird-earth/frames",
+		Walk: walk.DefaultConfig(), Forward: DefaultForwardConfig()}
 }
 
 func (c Camera) String() string {

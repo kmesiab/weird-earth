@@ -4,12 +4,12 @@ package geocode
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
-	"time"
+
+	"github.com/kmesiab/weird-earth/internal/httpjson"
 )
 
 type Result struct {
@@ -18,13 +18,20 @@ type Result struct {
 	Source    string
 }
 
+// Default endpoint roots. Google.BaseURL and Nominatim.BaseURL override them.
+const (
+	DefaultGoogleBaseURL    = "https://maps.googleapis.com"
+	DefaultNominatimBaseURL = "https://nominatim.openstreetmap.org"
+)
+
 type Google struct {
-	Key  string
-	HTTP *http.Client
+	Key     string
+	HTTP    *http.Client
+	BaseURL string // empty means DefaultGoogleBaseURL
 }
 
 func (g Google) Geocode(ctx context.Context, q string) (Result, error) {
-	u := "https://maps.googleapis.com/maps/api/geocode/json?" + url.Values{"address": {q}, "key": {g.Key}}.Encode()
+	u := httpjson.Root(g.BaseURL, DefaultGoogleBaseURL) + "/maps/api/geocode/json?" + url.Values{"address": {q}, "key": {g.Key}}.Encode()
 	var r struct {
 		Status  string `json:"status"`
 		Results []struct {
@@ -34,7 +41,7 @@ func (g Google) Geocode(ctx context.Context, q string) (Result, error) {
 			} `json:"geometry"`
 		} `json:"results"`
 	}
-	if err := getJSON(ctx, g.HTTP, u, "", &r); err != nil {
+	if err := httpjson.Get(ctx, g.HTTP, u, "", &r); err != nil {
 		return Result{}, err
 	}
 	if r.Status != "OK" || len(r.Results) == 0 {
@@ -47,15 +54,16 @@ func (g Google) Geocode(ctx context.Context, q string) (Result, error) {
 type Nominatim struct {
 	UserAgent string
 	HTTP      *http.Client
+	BaseURL   string // empty means DefaultNominatimBaseURL
 }
 
 func (n Nominatim) Geocode(ctx context.Context, q string) (Result, error) {
-	u := "https://nominatim.openstreetmap.org/search?" + url.Values{"q": {q}, "format": {"jsonv2"}, "limit": {"1"}}.Encode()
+	u := httpjson.Root(n.BaseURL, DefaultNominatimBaseURL) + "/search?" + url.Values{"q": {q}, "format": {"jsonv2"}, "limit": {"1"}}.Encode()
 	var r []struct {
 		Lat, Lon    string
 		DisplayName string `json:"display_name"`
 	}
-	if err := getJSON(ctx, n.HTTP, u, n.UserAgent, &r); err != nil {
+	if err := httpjson.Get(ctx, n.HTTP, u, n.UserAgent, &r); err != nil {
 		return Result{}, err
 	}
 	if len(r) == 0 {
@@ -84,26 +92,4 @@ func (f Fallback) Geocode(ctx context.Context, q string) (Result, error) {
 		last = err
 	}
 	return Result{}, last
-}
-
-func getJSON(ctx context.Context, c *http.Client, u, ua string, out any) error {
-	if c == nil {
-		c = &http.Client{Timeout: 15 * time.Second}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return err
-	}
-	if ua != "" {
-		req.Header.Set("User-Agent", ua)
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: HTTP %d", req.URL.Host, resp.StatusCode)
-	}
-	return json.NewDecoder(resp.Body).Decode(out)
 }

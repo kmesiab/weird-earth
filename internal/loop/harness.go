@@ -8,15 +8,23 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kmesiab/weird-earth/internal/events"
+	"github.com/kmesiab/weird-earth/internal/explore"
 	"github.com/kmesiab/weird-earth/internal/geo"
+	"github.com/kmesiab/weird-earth/internal/geocode"
 	"github.com/kmesiab/weird-earth/internal/llm"
 	"github.com/kmesiab/weird-earth/internal/memory"
+	"github.com/kmesiab/weird-earth/internal/novelty"
+	"github.com/kmesiab/weird-earth/internal/policy"
+	"github.com/kmesiab/weird-earth/internal/streetview"
+	"github.com/kmesiab/weird-earth/internal/textutil"
 	"github.com/kmesiab/weird-earth/internal/vision"
+	"github.com/kmesiab/weird-earth/internal/walk"
 )
 
 // Harness owns the clients, the camera, and per-session state. Step is its only entry point.
@@ -31,9 +39,14 @@ type Harness struct {
 	Bus  *events.Bus
 	Cam  Camera
 	Logf func(format string, args ...any)
+	// Policies evaluates behavior policies for the road line. Init installs
+	// the default engine (LoopDetectingPolicy) when nil.
+	Policies PolicyEngine
 
 	tools       []Tool
+	walker      *walk.Walker
 	byName      map[string]Tool
+	gate        novelty.Gate
 	turn        int
 	lastScene   *memory.Scene
 	lastImg     []byte
@@ -95,7 +108,18 @@ func retryDelay(err error, attempt int) time.Duration {
 
 // Init registers the tool set. Call once after filling the dependencies.
 func (h *Harness) Init() {
-	h.tools = append(poseTools(h.Cfg), goForward{h}, takePicture{h}, searchAddress{h}, dropAnchor{h}, recall{h}, takeNotes{h})
+	if h.Policies == nil {
+		h.Policies = policy.NewEngine(policy.NewLoopDetectingPolicy(h.Cfg.LoopDetecting))
+	}
+	h.gate = novelty.NewGate(novelty.Thresholds{
+		Familiar: h.Cfg.FamiliarSimilarity, Duplicate: h.Cfg.DuplicateSimilarity, RevisitMeters: h.Cfg.RevisitMeters,
+	})
+	wc := h.Cfg.Walk
+	if h.Cfg.MaxForwardTurn > 0 {
+		wc.FirstTurnDeg = h.Cfg.MaxForwardTurn // one source of truth for the first-hop angle
+	}
+	h.walker = walk.New(h.SV, h.SV, h.Mem, wc)
+	h.tools = append(poseTools(h.Cfg), NewGoForward(h), NewTakePicture(h), NewSearchAddress(h), NewDropAnchor(h), NewRecall(h), NewTakeNotes(h))
 	h.byName = map[string]Tool{}
 	for _, t := range h.tools {
 		h.byName[t.Name()] = t
@@ -135,7 +159,7 @@ func (h *Harness) Step(ctx context.Context, verb string, args map[string]string)
 		}
 	}
 	h.Mem.RecordWorking(h.turn, verb, argString(args), firstLine(obs.Text))
-	h.Window = append(h.Window, fmt.Sprintf("t%d %s(%s) -> %s", h.turn, verb, argString(args), clip(obs.Text, 400)))
+	h.Window = append(h.Window, fmt.Sprintf("t%d %s(%s) -> %s", h.turn, verb, argString(args), textutil.Clip(obs.Text, 400)))
 	if len(h.Window) > h.WindowSize {
 		h.Window = h.Window[len(h.Window)-h.WindowSize:]
 	}
@@ -160,45 +184,16 @@ func (h *Harness) activeScene(cam *Camera) *memory.Scene {
 	return nil
 }
 
-type sceneNotes struct {
+// SceneNotes carries the memory context (shared names and the novelty assessment)
+// gathered while capturing a scene, for rendering the picture observation.
+type SceneNotes struct {
 	shared     []memory.EntityHit
-	assessment sceneAssessment
-}
-
-type sceneAssessment struct {
-	status        string
-	matches       []memory.Hit
-	familiarCount int
-	revisit       int
-	threshold     float64
-}
-
-const (
-	sceneNovel    = "NOVEL"
-	sceneFamiliar = "FAMILIAR"
-	sceneUnknown  = "UNKNOWN"
-)
-
-func assessNovelty(matches []memory.Hit, available bool, revisit int, threshold float64) sceneAssessment {
-	a := sceneAssessment{status: sceneUnknown, matches: matches, revisit: revisit, threshold: threshold}
-	if !available {
-		return a
-	}
-	a.status = sceneNovel
-	for i, match := range matches {
-		if match.Similarity >= threshold {
-			a.familiarCount++
-			if i == 0 {
-				a.status = sceneFamiliar
-			}
-		}
-	}
-	return a
+	assessment novelty.Assessment
 }
 
 // capture: Static image -> disk -> one Gemini pass -> weather/region -> embed -> kNN -> store.
-func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []byte, sceneNotes, error) {
-	var n sceneNotes
+func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []byte, SceneNotes, error) {
+	var n SceneNotes
 	img, err := retryTransient(ctx, h, "Street View image", func() ([]byte, error) {
 		return h.SV.Image(ctx, cam.Pano, cam.Heading, cam.Pitch, cam.FOV)
 	})
@@ -241,19 +236,53 @@ func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []by
 	if err != nil {
 		h.logf("    memory similarity unavailable: %v", err)
 	}
+	near, nearErr := h.Mem.Nearby(cam.Lat, cam.Lng, h.Cfg.RevisitMeters, 20)
+	if nearErr != nil {
+		h.logf("    nearby scenes unavailable: %v", nearErr)
+	}
+	var prior []novelty.Place
+	for _, hit := range near {
+		prior = append(prior, novelty.Place{ID: hit.Scene.ID, PanoID: hit.Scene.PanoID, Lat: hit.Scene.Lat, Lon: hit.Scene.Lon})
+	}
+	matches := make([]novelty.Match, len(hits))
+	for i, hit := range hits {
+		matches[i] = novelty.Match{ID: hit.Scene.ID, Similarity: hit.Similarity, Lat: hit.Scene.Lat, Lon: hit.Scene.Lon, PanoID: hit.Scene.PanoID, Description: hit.Scene.Description}
+	}
 	if err := h.Mem.InsertScene(sc, vec); err != nil {
 		return nil, nil, n, err
 	}
 	n.shared, _ = h.Mem.SharedEntities(sc.ID, sc.Entities)
-	n.assessment = assessNovelty(hits, err == nil, h.Mem.SceneCountAtPano(cam.Pano)-1, h.Cfg.FamiliarSimilarity)
+	n.assessment = h.gate.Assess(matches, err == nil, novelty.Place{PanoID: cam.Pano, Lat: cam.Lat, Lon: cam.Lng}, prior, h.Mem.SceneCountAtPano(cam.Pano)-1)
+	if nearErr != nil {
+		n.assessment.Revisit.ProximityUnknown = true
+		n.assessment.Revisit.Nearby = false
+	}
+	h.reportNovelty(sc, n.assessment)
 	h.lastScene, h.lastImg, h.lastVec, h.lastPose = sc, img, vec, *cam
 	h.Bus.Publish(events.KindScene, map[string]any{"id": sc.ID, "pano": sc.PanoID, "lat": sc.Lat, "lng": sc.Lon,
 		"structured": p, "weather": sc.Weather, "region": sc.Region, "note": sc.Note,
-		"familiar": n.assessment.familiarCount, "shared": len(n.shared)})
+		"familiar": n.assessment.FamiliarCount, "shared": len(n.shared)})
 	return sc, img, n, nil
 }
 
-func sceneText(sc *memory.Scene, n sceneNotes) string {
+// reportNovelty publishes one KindNovelty event per capture and writes the same
+// result to the run log, so offline analysis doesn't have to recompute it.
+func (h *Harness) reportNovelty(sc *memory.Scene, a novelty.Assessment) {
+	ev := events.Novelty{SceneID: sc.ID, Pano: sc.PanoID, Turn: sc.Turn, Status: a.Status, Threshold: a.Threshold,
+		FamiliarCount: a.FamiliarCount, PanoRevisits: a.Revisit.TimesBefore, SamePano: a.Revisit.SamePano,
+		Nearby: a.Revisit.Nearby, ProximityUnknown: a.Revisit.ProximityUnknown}
+	sim, closest := "n/a", "none"
+	if len(a.Matches) > 0 {
+		m := a.Matches[0]
+		ev.Similarity, ev.ClosestSceneID = &m.Similarity, &m.ID
+		sim, closest = fmt.Sprintf("%.2f", m.Similarity), fmt.Sprintf("#%d", m.ID)
+	}
+	h.Bus.Publish(events.KindNovelty, ev)
+	h.logf("    novelty %s sim=%s thr=%.2f scene=#%d closest=%s pano=%s turn=%d familiar=%d pano_revisits=%d nearby=%t",
+		ev.Status, sim, ev.Threshold, ev.SceneID, closest, ev.Pano, ev.Turn, ev.FamiliarCount, ev.PanoRevisits, ev.Nearby)
+}
+
+func sceneText(sc *memory.Scene, n SceneNotes) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "PICTURE (scene #%d): %s\n", sc.ID, sc.Description)
 	names := make([]string, len(sc.Entities))
@@ -261,23 +290,23 @@ func sceneText(sc *memory.Scene, n sceneNotes) string {
 		names[i] = fmt.Sprintf("%s [%s]", e.Text, e.Type)
 	}
 	fmt.Fprintf(&b, "Named things: %s\nObjects: %s\nRegion: %s | Weather: %s\n", orNone(names), orNone(sc.Objects), sc.Region, sc.Weather)
-	fmt.Fprintf(&b, "SCENE NOVELTY: %s", n.assessment.status)
-	if n.assessment.status == sceneUnknown {
+	fmt.Fprintf(&b, "SCENE NOVELTY: %s", n.assessment.Status)
+	if n.assessment.Status == novelty.StatusUnknown {
 		b.WriteString(" — embedding memory could not be queried; do not assume this scene is new.\n")
-	} else if len(n.assessment.matches) == 0 {
+	} else if len(n.assessment.Matches) == 0 {
 		b.WriteString(" — no prior scene embeddings to compare against. Treat this as a curiosity candidate: inspect what is distinct, but novelty alone does not make it worth logging.\n")
 	} else {
-		closest := n.assessment.matches[0]
-		fmt.Fprintf(&b, " — closest prior scene #%d has full-scene embedding similarity %.2f (familiar threshold %.2f).",
-			closest.Scene.ID, closest.Similarity, n.assessment.threshold)
-		if n.assessment.status == sceneNovel {
+		closest := n.assessment.Matches[0]
+		fmt.Fprintf(&b, " — closest prior scene #%d has visual embedding similarity %.2f (familiar threshold %.2f).",
+			closest.ID, closest.Similarity, n.assessment.Threshold)
+		if n.assessment.Status == novelty.StatusNovel {
 			b.WriteString(" Treat novelty as a curiosity candidate: inspect what is distinct, but novelty alone does not make it worth logging.")
 		}
 		b.WriteByte('\n')
 	}
-	for _, match := range n.assessment.matches {
+	for _, match := range n.assessment.Matches {
 		fmt.Fprintf(&b, "MEMORY MATCH (similarity %.2f): scene #%d, %.0f m away: %s\n",
-			match.Similarity, match.Scene.ID, geo.HaversineM(sc.Lat, sc.Lon, match.Scene.Lat, match.Scene.Lon), clip(match.Scene.Description, 160))
+			match.Similarity, match.ID, geo.HaversineM(sc.Lat, sc.Lon, match.Lat, match.Lon), textutil.Clip(match.Description, 160))
 	}
 	seen := map[int64]bool{}
 	for _, s := range n.shared {
@@ -286,30 +315,127 @@ func sceneText(sc *memory.Scene, n sceneNotes) string {
 			fmt.Fprintf(&b, "RECURRING NAME: '%s' (%s match) also appeared in scene #%d; name recurrence is context, not scene novelty.\n", s.Entity, s.Match, s.SceneID)
 		}
 	}
-	if n.assessment.revisit > 0 {
-		fmt.Fprintf(&b, "PANORAMA REVISIT: photographed this exact panorama %d time(s) before; separate from embedding-based scene novelty.\n", n.assessment.revisit)
+	if n.assessment.Revisit.SamePano {
+		fmt.Fprintf(&b, "PANORAMA REVISIT: photographed this exact panorama %d time(s) before; separate from embedding-based scene novelty.\n", n.assessment.Revisit.TimesBefore)
+	}
+	if n.assessment.Revisit.ProximityUnknown {
+		b.WriteString("PLACE REVISIT: proximity check unavailable; do not assume this position is new.\n")
+	} else if n.assessment.Revisit.Nearby {
+		fmt.Fprintf(&b, "PLACE REVISIT: within %.0f m of an earlier scene (nearest %.0f m). This is position, separate from visual novelty.\n", n.assessment.Revisit.RadiusM, n.assessment.Revisit.NearestM)
 	}
 	return b.String()
 }
 
-// roadHint lists road directions from here and whether each neighbour is unexplored.
+// roadHint lists each road link as unexplored or visited, with a visit count,
+// then appends advice from the policy engine (the LOOP hint when recent travel
+// is stuck in a small set of panoramas).
 func (h *Harness) roadHint(ctx context.Context, cam *Camera) string {
 	links, ok := h.SV.Links(ctx, cam.Pano)
-	if !ok {
-		return "Roads: (link data unavailable; go_forward probes ahead)."
-	}
-	if len(links) == 0 {
-		return "Roads: dead end."
-	}
-	parts := make([]string, len(links))
-	for i, l := range links {
-		state := "UNEXPLORED"
-		if h.Mem.RecordedPano(l.PanoID) {
-			state = "visited"
+	return h.RoadsFor(links, ok, cam.Heading)
+}
+
+// RoadsFor renders the road hint for links already in hand, so a walk that ended on a node
+// fetched during the walk needs no extra Tiles call.
+func (h *Harness) RoadsFor(links []streetview.Link, ok bool, heading float64) string {
+	var roads []explore.Link
+	if ok {
+		for _, l := range links {
+			roads = append(roads, explore.Link{PanoID: l.PanoID, Heading: l.Heading, Bearing: rel(heading, l.Heading)})
 		}
-		parts[i] = fmt.Sprintf("%.0f° (%s, %s)", l.Heading, rel(cam.Heading, l.Heading), state)
 	}
-	return "Roads from here: " + strings.Join(parts, "; ") + "."
+	facts := explore.Describe(roads, ok, h.Mem)
+	recent := h.Mem.RecentVisits(h.Policies.Lookback())
+	visits := make([]policy.Visit, len(recent))
+	for i, v := range recent {
+		visits[i] = policy.Visit{Turn: v.Turn, PanoID: v.PanoID}
+	}
+	advice := h.Policies.Evaluate(policy.State{Recent: visits, Roads: facts.Links, RoadsKnown: facts.Known})
+	return policy.Apply(facts.Text, advice)
+}
+
+func (h *Harness) Links(ctx context.Context, pano string) ([]streetview.Link, bool) {
+	return h.SV.Links(ctx, pano)
+}
+
+// ResolveAddress snaps an address to a walkable panorama (see streetview.Client.ResolveAddress).
+func (h *Harness) ResolveAddress(ctx context.Context, location string, radiusM int) (streetview.Pano, error) {
+	return h.SV.ResolveAddress(ctx, location, radiusM)
+}
+func (h *Harness) Geocode(ctx context.Context, q string) (geocode.Result, error) {
+	return h.Geo.Geocode(ctx, q)
+}
+func (h *Harness) MaxForwardTurn() float64 { return h.Cfg.MaxForwardTurn }
+func (h *Harness) Walk(ctx context.Context, req walk.Request) (walk.Result, error) {
+	return h.walker.Walk(ctx, req)
+}
+func (h *Harness) ForwardConfig() ForwardConfig { return h.Cfg.Forward }
+func (h *Harness) SearchRadiusM() int           { return h.Cfg.SearchRadiusM }
+func (h *Harness) RoadText(ctx context.Context, cam *Camera) string {
+	return h.roadHint(ctx, cam)
+}
+func (h *Harness) RecordVisit(turn int, pano string, lat, lng, heading float64) int {
+	return h.Mem.RecordVisit(turn, pano, lat, lng, heading)
+}
+func (h *Harness) CurrentTurn() int { return h.turn }
+func (h *Harness) PublishVisit(pano string, lat, lng float64, jump bool) {
+	h.Bus.Publish(events.KindVisit, map[string]any{"pano": pano, "lat": lat, "lng": lng, "jump": jump})
+}
+func (h *Harness) VisitCountNear(lat, lng, radiusM float64) (int, int) {
+	return h.Mem.VisitCountNear(lat, lng, radiusM)
+}
+func (h *Harness) Capture(ctx context.Context, cam *Camera) (*memory.Scene, []byte, SceneNotes, error) {
+	return h.capture(ctx, cam)
+}
+func (h *Harness) JournalPath() string { return h.Cfg.JournalPath }
+func (h *Harness) PublishNote(note string, cam *Camera) {
+	h.Bus.Publish(events.KindNote, map[string]any{"note": note, "lat": cam.Lat, "lng": cam.Lng, "heading": cam.Heading, "pano": cam.Pano})
+}
+func (h *Harness) ActiveScene(cam *Camera) *memory.Scene { return h.activeScene(cam) }
+func (h *Harness) AppendLogNote(line string)             { h.logNotes = append(h.logNotes, line) }
+func (h *Harness) RememberPending(note string) {
+	h.pendingNote = strings.TrimSpace(h.pendingNote + "\n" + note)
+}
+func (h *Harness) Embed(ctx context.Context, text string) ([]float32, error) {
+	return h.Emb.Embed(ctx, text)
+}
+func (h *Harness) SaveNote(ctx context.Context, sc *memory.Scene, vec []float32) error {
+	if err := h.Mem.SetNote(sc.ID, sc.Note, sc.EmbedText, vec); err != nil {
+		return err
+	}
+	h.lastVec = vec
+	return nil
+}
+func (h *Harness) LastImage() []byte { return h.lastImg }
+func (h *Harness) LastVector() []float32 {
+	return h.lastVec
+}
+func (h *Harness) Duplicate(vec []float32, pano string, sceneID int64) (*memory.Anchor, error) {
+	return h.Mem.DuplicateAnchor(vec, pano, sceneID, h.gate)
+}
+func (h *Harness) TakeLogNotes() []string { return slices.Clone(h.logNotes) }
+func (h *Harness) ClearLogNotes()         { h.logNotes = nil }
+func (h *Harness) InsertAnchor(ctx context.Context, entry memory.AnchorEntry) (int64, error) {
+	return h.Mem.InsertAnchor(entry)
+}
+func (h *Harness) CountAnchor() { h.Anchors++ }
+func (h *Harness) PublishAnchor(id int64, title, obs string, sc *memory.Scene, notes []string, copyright string, hasImage bool) {
+	h.Bus.Publish(events.KindAnchor, map[string]any{"id": id, "title": title, "observation": obs, "description": sc.Description,
+		"region": sc.Region, "lat": sc.Lat, "lng": sc.Lon, "notes": notes, "copyright": copyright, "has_image": hasImage,
+		"pano": sc.PanoID, "heading": sc.Heading, "pitch": sc.Pitch, "fov": sc.FOV, "weather": sc.Weather,
+		"objects": sc.Objects, "entities": sc.Entities})
+}
+func (h *Harness) Nearby(lat, lng, radiusM float64, limit int) ([]memory.Hit, error) {
+	return h.Mem.Nearby(lat, lng, radiusM, limit)
+}
+func (h *Harness) FindEntity(q string, exclude int64) ([]memory.EntityHit, error) {
+	return h.Mem.FindEntity(q, exclude)
+}
+func (h *Harness) Scene(id int64) (*memory.Scene, error) { return h.Mem.Scene(id) }
+func (h *Harness) Similar(vec []float32, k int, exclude int64) ([]memory.Hit, error) {
+	return h.Mem.Similar(vec, k, exclude)
+}
+func (h *Harness) PublishRecall(query string, hits []RecallHit, entityHits int) {
+	h.Bus.Publish(events.KindRecall, map[string]any{"query": query, "hits": hits, "entityHits": entityHits})
 }
 
 func rel(cur, h float64) string {
@@ -329,20 +455,12 @@ func rel(cur, h float64) string {
 func argString(a map[string]string) string {
 	var p []string
 	for k, v := range a {
-		p = append(p, k+"="+clip(v, 60))
+		p = append(p, k+"="+textutil.Clip(v, 60))
 	}
 	return strings.Join(p, ", ")
 }
 
-func firstLine(s string) string { return clip(strings.SplitN(s, "\n", 2)[0], 200) }
-
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
+func firstLine(s string) string { return textutil.Clip(strings.SplitN(s, "\n", 2)[0], 200) }
 
 func orNone(s []string) string {
 	if len(s) == 0 {

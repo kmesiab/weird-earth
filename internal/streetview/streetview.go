@@ -15,11 +15,15 @@ import (
 	"time"
 )
 
+// Default endpoint roots. Client.MapsBaseURL and Client.TilesBaseURL override them.
 const (
-	staticImageURL = "https://maps.googleapis.com/maps/api/streetview"
-	staticMetaURL  = "https://maps.googleapis.com/maps/api/streetview/metadata"
-	tilesSession   = "https://tile.googleapis.com/v1/createSession"
-	tilesMetaURL   = "https://tile.googleapis.com/v1/streetview/metadata"
+	DefaultMapsBaseURL  = "https://maps.googleapis.com"
+	DefaultTilesBaseURL = "https://tile.googleapis.com"
+
+	staticImagePath = "/maps/api/streetview"
+	staticMetaPath  = "/maps/api/streetview/metadata"
+	tilesSession    = "/v1/createSession"
+	tilesMetaPath   = "/v1/streetview/metadata"
 )
 
 // Pano is one Street View panorama.
@@ -36,11 +40,14 @@ type Link struct {
 	Heading float64 `json:"heading"`
 }
 
-// Client talks to Google. HTTP is injectable so a fixture RoundTripper can stand in for Google.
+// Client talks to Google. The endpoint roots and HTTP client are injectable so tests
+// can point it at an httptest server that mocks the Static and Tiles endpoints.
 type Client struct {
-	Key       string
-	HTTP      *http.Client
-	ImageSize string
+	Key          string
+	HTTP         *http.Client
+	ImageSize    string
+	MapsBaseURL  string // Street View Static API root; empty means DefaultMapsBaseURL
+	TilesBaseURL string // Map Tiles API root; empty means DefaultTilesBaseURL
 
 	mu            sync.Mutex
 	session       string
@@ -53,7 +60,21 @@ func New(key string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 20 * time.Second}
 	}
-	return &Client{Key: key, HTTP: httpClient, ImageSize: "640x640"}
+	return &Client{Key: key, HTTP: httpClient, ImageSize: "640x640", MapsBaseURL: DefaultMapsBaseURL, TilesBaseURL: DefaultTilesBaseURL}
+}
+
+func (c *Client) mapsURL(path string) string {
+	if c.MapsBaseURL == "" {
+		return DefaultMapsBaseURL + path
+	}
+	return strings.TrimSuffix(c.MapsBaseURL, "/") + path
+}
+
+func (c *Client) tilesURL(path string) string {
+	if c.TilesBaseURL == "" {
+		return DefaultTilesBaseURL + path
+	}
+	return strings.TrimSuffix(c.TilesBaseURL, "/") + path
 }
 
 // reply is a fully-read HTTP response.
@@ -87,15 +108,43 @@ func (c *Client) get(ctx context.Context, base string, q url.Values) (reply, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return reply{}, err
+		return reply{}, c.redactKey(err)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return reply{}, err
+		return reply{}, c.redactKey(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
-	return reply{resp.StatusCode, resp.Header.Get("Content-Type"), body, resp.Header.Get("Retry-After")}, err
+	if err != nil {
+		return reply{}, c.redactKey(err)
+	}
+	return reply{resp.StatusCode, resp.Header.Get("Content-Type"), body, resp.Header.Get("Retry-After")}, nil
+}
+
+// redactedError hides the API key in an error message while keeping the cause
+// available to errors.Is and errors.As.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+// redactKey removes the API key from err's message. Transport errors from
+// net/http are *url.Error values that quote the full request URL, key included.
+func (c *Client) redactKey(err error) error {
+	if err == nil || c.Key == "" {
+		return err
+	}
+	msg := err.Error()
+	red := strings.ReplaceAll(msg, c.Key, "REDACTED")
+	red = strings.ReplaceAll(red, url.QueryEscape(c.Key), "REDACTED")
+	if red == msg {
+		return err
+	}
+	return &redactedError{msg: red, err: err}
 }
 
 // Resolve maps an address, "lat,lng", or pano ID to a panorama via the free metadata endpoint.
@@ -106,7 +155,7 @@ func (c *Client) Resolve(ctx context.Context, location, panoID string, radiusM i
 	} else {
 		q.Set("location", location)
 	}
-	r, err := c.get(ctx, staticMetaURL, q)
+	r, err := c.get(ctx, c.mapsURL(staticMetaPath), q)
 	if err != nil {
 		return Pano{}, err
 	}
@@ -134,7 +183,7 @@ func (c *Client) Image(ctx context.Context, panoID string, heading, pitch, fov f
 		"size": {c.ImageSize}, "pano": {panoID}, "key": {c.Key}, "return_error_code": {"true"},
 		"heading": {fmt.Sprintf("%.1f", heading)}, "pitch": {fmt.Sprintf("%.1f", pitch)}, "fov": {fmt.Sprintf("%.1f", fov)},
 	}
-	r, err := c.get(ctx, staticImageURL, q)
+	r, err := c.get(ctx, c.mapsURL(staticImagePath), q)
 	if err != nil {
 		return nil, err
 	}
@@ -144,21 +193,28 @@ func (c *Client) Image(ctx context.Context, panoID string, heading, pitch, fov f
 	return r.body, nil
 }
 
+// tilesSessionRequest is the Map Tiles createSession body.
+type tilesSessionRequest struct {
+	MapType  string `json:"mapType"`
+	Language string `json:"language"`
+	Region   string `json:"region"`
+}
+
 func (c *Client) tilesSessionToken(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.session != "" && time.Until(c.sessionExpiry) > time.Minute {
 		return c.session, nil
 	}
-	body, _ := json.Marshal(map[string]string{"mapType": "streetview", "language": "en-US", "region": "US"})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tilesSession+"?key="+url.QueryEscape(c.Key), bytes.NewReader(body))
+	body, _ := json.Marshal(tilesSessionRequest{MapType: "streetview", Language: "en-US", Region: "US"})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tilesURL(tilesSession)+"?key="+url.QueryEscape(c.Key), bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", c.redactKey(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return "", err
+		return "", c.redactKey(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -180,28 +236,51 @@ func (c *Client) tilesSessionToken(ctx context.Context) (string, error) {
 	return c.session, nil
 }
 
-// Links returns adjacent panoramas from the Tiles API. ok=false means Tiles is unavailable.
-func (c *Client) Links(ctx context.Context, panoID string) (links []Link, ok bool) {
+// Node is a panorama together with its outgoing road links: one Tiles metadata call
+// yields position, attribution and neighbours, so a multi-hop walk needs one call per hop.
+type Node struct {
+	Pano
+	Links []Link
+}
+
+// Node fetches position, copyright and links for panoID from the Tiles metadata endpoint.
+// ok=false means Tiles is unavailable (not enabled, transient failure, or unknown pano).
+func (c *Client) Node(ctx context.Context, panoID string) (n Node, ok bool) {
 	if c.tilesDisabled {
-		return nil, false
+		return Node{}, false
 	}
 	tok, err := c.tilesSessionToken(ctx)
 	if err == nil {
 		var r reply
-		r, err = c.get(ctx, tilesMetaURL, url.Values{"session": {tok}, "key": {c.Key}, "panoId": {panoID}})
+		r, err = c.get(ctx, c.tilesURL(tilesMetaPath), url.Values{"session": {tok}, "key": {c.Key}, "panoId": {panoID}})
 		if err == nil && r.status == http.StatusOK {
 			var m struct {
-				Links []Link `json:"links"`
+				PanoID    string  `json:"panoId"`
+				Lat       float64 `json:"lat"`
+				Lng       float64 `json:"lng"`
+				Copyright string  `json:"copyright"`
+				Date      string  `json:"date"`
+				Links     []Link  `json:"links"`
 			}
 			if json.Unmarshal(r.body, &m) == nil {
 				c.tilesWorked = true
-				return m.Links, true
+				id := m.PanoID
+				if id == "" {
+					id = panoID
+				}
+				return Node{Pano: Pano{ID: id, Lat: m.Lat, Lon: m.Lng, Copyright: m.Copyright, Date: m.Date}, Links: m.Links}, true
 			}
 		}
 	}
 	if c.tilesWorked {
-		return nil, false // transient failure: fall back for this step only
+		return Node{}, false // transient failure: fall back for this step only
 	}
 	c.tilesDisabled = true
-	return nil, false
+	return Node{}, false
+}
+
+// Links returns adjacent panoramas from the Tiles API. ok=false means Tiles is unavailable.
+func (c *Client) Links(ctx context.Context, panoID string) (links []Link, ok bool) {
+	n, ok := c.Node(ctx, panoID)
+	return n.Links, ok
 }

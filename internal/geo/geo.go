@@ -45,3 +45,16 @@ func BBox(lat, lon, radiusM float64) (minLat, maxLat, minLon, maxLon float64) {
 	dlon := deg(radiusM / (earthRadiusM * math.Max(math.Cos(rad(lat)), 1e-6)))
 	return lat - dlat, lat + dlat, lon - dlon, lon + dlon
 }
+
+// LonSpans splits a longitude window into one or two ranges. A window that
+// crosses ±180 is returned as the two sides of the antimeridian.
+func LonSpans(minLon, maxLon float64) [][2]float64 {
+	switch {
+	case minLon < -180:
+		return [][2]float64{{minLon + 360, 180}, {-180, maxLon}}
+	case maxLon > 180:
+		return [][2]float64{{minLon, 180}, {-180, maxLon - 360}}
+	default:
+		return [][2]float64{{minLon, maxLon}}
+	}
+}

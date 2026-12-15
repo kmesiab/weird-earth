@@ -9,6 +9,7 @@ import (
 
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/llm"
+	"github.com/kmesiab/weird-earth/internal/textutil"
 )
 
 // SystemPrompt is the standing curiosity directive.
@@ -18,8 +19,10 @@ Your goal is to discover and remember things that are strange, curious, beautifu
 You perceive the world ONLY through pictures you take. After every picture, decide honestly:
   - Worth remembering—a vivid detail, a local custom, an unexpected contrast, or a real oddity? -> drop_anchor and write a generous field entry.
   - Ordinary, or already seen/logged?  -> drive on (go_forward / turn / search_address somewhere new).
+go_forward takes an optional distance and returns text only; call take_picture when you want to see where you arrived.
+If you get stuck, use search address.
   - A hunch or something to come back to?  -> take_notes (cheap; it sharpens your memory of this scene).
-After each picture, the engine assesses novelty by comparing the full scene embedding (visual description, names, objects, notes, and place context) with prior scenes. Treat NOVEL as a salience candidate: look closer and wonder what is distinctive; novelty alone is not a reason to log an anchor. Treat FAMILIAR and PANORAMA REVISIT as ordinary/repeated context, while respecting the embedding result if a revisited panorama presents a semantically novel view. A RECURRING NAME is context only, never a salience signal. If memory is UNKNOWN, do not assume the scene is new. Road hints mark UNEXPLORED directions; prefer those and never re-log an oddity.
+The observation text is computed for you. Read it, do not re-derive it. SCENE NOVELTY is the visual embedding only (description, names, objects, and notes). Latitude, longitude, weather, and region are stored with the scene and reported separately; they are not part of that similarity. Treat NOVEL as a salience candidate: look closer and wonder what is distinctive; novelty alone is not a reason to log an anchor. FAMILIAR means the picture looks like one you stored. PANORAMA REVISIT and PLACE REVISIT mean this is the same place by panorama id or distance, even when the picture is NOVEL. A RECURRING NAME is context only, never a salience signal. If memory is UNKNOWN, do not assume the scene is new. Road lines are facts: unexplored, or visited with a count. A LOOP line means recent travel is stuck in a small set of panoramas and names one option; you still choose the tool.
 Use recall when you wonder whether you've been somewhere or seen something. Be curious about names and objects, but don't overstate what an image proves.
 
 For each captain's-log entry, write 4–7 specific, lively sentences. Describe the details that caught your eye, why they feel surprising or meaningful, what they might reveal about this place, and one question or comparison that makes you want to keep exploring. Separate what you can see from what you infer. Prefer thoughtful, concrete entries over generic summaries; log worthy discoveries often, but never invent details or log the same thing twice.
@@ -49,9 +52,8 @@ func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
 	imagesKept := max(d.Images, 1)
 	for turn := 0; turn < d.MaxTurns; turn++ {
 		h.Bus.Publish(events.KindThought, map[string]any{"start": true})
-		reasoningOff := map[string]any{"enabled": false}
 		m, err := d.C.ChatStream(ctx, llm.ChatRequest{
-			Model: d.Model, Messages: msgs, Tools: tools, MaxTokens: 1500, Reasoning: reasoningOff,
+			Model: d.Model, Messages: msgs, Tools: tools, MaxTokens: 1500, Reasoning: llm.ReasoningOff(),
 		}, func(tok string) { h.Bus.Publish(events.KindThought, map[string]any{"delta": tok}) }, nil)
 		if err != nil {
 			return err
@@ -83,7 +85,7 @@ func (d LLMDriver) Run(ctx context.Context, h *Harness, digest string) error {
 		for k, v := range raw {
 			args[k] = fmt.Sprint(v)
 		}
-		h.logf("t%02d %s %v  | %s", h.turn+1, tc.Function.Name, args, clip(strings.TrimSpace(thought), 120))
+		h.logf("t%02d %s %v  | %s", h.turn+1, tc.Function.Name, args, textutil.Clip(strings.TrimSpace(thought), 120))
 		obs := h.Step(ctx, tc.Function.Name, args)
 		if h.fatalErr != nil {
 			return h.fatalErr
@@ -109,37 +111,4 @@ func trimImages(msgs []llm.Message, n int) []llm.Message {
 		}
 	}
 	return msgs
-}
-
-// ---------- scripted driver ----------
-
-// ScriptStep is one scripted verb with the "thought" that would have preceded it.
-type ScriptStep struct {
-	Thought string
-	Verb    string
-	Args    map[string]string
-	Show    bool // print the full observation
-}
-
-// ScriptedDriver replays fixed steps (tests).
-type ScriptedDriver struct {
-	Steps  []ScriptStep
-	Report func(step ScriptStep, obs Observation)
-}
-
-func (d ScriptedDriver) Run(ctx context.Context, h *Harness, _ string) error {
-	for _, s := range d.Steps {
-		h.Bus.Publish(events.KindThought, map[string]any{"final": true, "text": s.Thought})
-		obs := h.Step(ctx, s.Verb, s.Args)
-		if d.Report != nil {
-			d.Report(s, obs)
-		}
-		if h.fatalErr != nil {
-			return h.fatalErr
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-	}
-	return nil
 }

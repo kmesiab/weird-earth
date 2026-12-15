@@ -33,6 +33,21 @@ func TestProjectRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLonSpansSplitsAntimeridian(t *testing.T) {
+	_, _, minLon, maxLon := BBox(0, 179.99995, 20)
+	spans := LonSpans(minLon, maxLon)
+	if len(spans) != 2 {
+		t.Fatalf("spans = %v, want two ranges across ±180", spans)
+	}
+	if spans[0][1] != 180 || spans[1][0] != -180 {
+		t.Fatalf("spans = %v, want the window split at ±180", spans)
+	}
+	plain := LonSpans(-122.9, -122.8)
+	if len(plain) != 1 || plain[0] != [2]float64{-122.9, -122.8} {
+		t.Fatalf("plain spans = %v", plain)
+	}
+}
+
 func TestBBoxContainsCircle(t *testing.T) {
 	a, b, c, d := BBox(35.66, 139.70, 150)
 	for _, h := range []float64{0, 90, 180, 270} {

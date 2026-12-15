@@ -4,18 +4,27 @@ package geoctx
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kmesiab/weird-earth/internal/httpjson"
+)
+
+// Default endpoint roots. Fetcher.WeatherBaseURL and Fetcher.NominatimBaseURL override them.
+const (
+	DefaultWeatherBaseURL   = "https://api.open-meteo.com"
+	DefaultNominatimBaseURL = "https://nominatim.openstreetmap.org"
 )
 
 type Fetcher struct {
-	HTTP      *http.Client
-	UserAgent string
+	HTTP             *http.Client
+	UserAgent        string
+	WeatherBaseURL   string // empty means DefaultWeatherBaseURL
+	NominatimBaseURL string // empty means DefaultNominatimBaseURL
 
 	mu        sync.Mutex
 	cache     map[string]string
@@ -23,24 +32,8 @@ type Fetcher struct {
 }
 
 func New() *Fetcher {
-	return &Fetcher{HTTP: &http.Client{Timeout: 15 * time.Second}, UserAgent: "weird-earth-harness/0.1 (github.com/kmesiab)", cache: map[string]string{}}
-}
-
-func (f *Fetcher) getJSON(ctx context.Context, u string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", f.UserAgent)
-	resp, err := f.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: HTTP %d", u, resp.StatusCode)
-	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return &Fetcher{HTTP: &http.Client{Timeout: 15 * time.Second}, UserAgent: "weird-earth-harness/0.1 (github.com/kmesiab)", cache: map[string]string{},
+		WeatherBaseURL: DefaultWeatherBaseURL, NominatimBaseURL: DefaultNominatimBaseURL}
 }
 
 func (f *Fetcher) cached(key string, fn func() (string, error)) string {
@@ -76,8 +69,8 @@ func (f *Fetcher) Weather(ctx context.Context, lat, lon float64) string {
 				IsDay       int     `json:"is_day"`
 			} `json:"current_weather"`
 		}
-		u := fmt.Sprintf("https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current_weather=true", lat, lon)
-		if err := f.getJSON(ctx, u, &r); err != nil {
+		u := fmt.Sprintf("%s/v1/forecast?latitude=%.4f&longitude=%.4f&current_weather=true", httpjson.Root(f.WeatherBaseURL, DefaultWeatherBaseURL), lat, lon)
+		if err := httpjson.Get(ctx, f.HTTP, u, f.UserAgent, &r); err != nil {
 			return "", err
 		}
 		cond, ok := wmo[r.Current.Weathercode]
@@ -105,7 +98,7 @@ func (f *Fetcher) Region(ctx context.Context, lat, lon float64) string {
 			Address map[string]string `json:"address"`
 		}
 		q := url.Values{"lat": {fmt.Sprintf("%.6f", lat)}, "lon": {fmt.Sprintf("%.6f", lon)}, "format": {"jsonv2"}, "zoom": {"17"}, "accept-language": {"en"}}
-		if err := f.getJSON(ctx, "https://nominatim.openstreetmap.org/reverse?"+q.Encode(), &r); err != nil {
+		if err := httpjson.Get(ctx, f.HTTP, httpjson.Root(f.NominatimBaseURL, DefaultNominatimBaseURL)+"/reverse?"+q.Encode(), f.UserAgent, &r); err != nil {
 			return "", err
 		}
 		var parts []string

@@ -13,92 +13,63 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kmesiab/weird-earth/internal/apimock"
 	"github.com/kmesiab/weird-earth/internal/events"
-	"github.com/kmesiab/weird-earth/internal/geocode"
 	"github.com/kmesiab/weird-earth/internal/llm"
 	"github.com/kmesiab/weird-earth/internal/memory"
-	"github.com/kmesiab/weird-earth/internal/mock"
-	"github.com/kmesiab/weird-earth/internal/streetview"
-	"github.com/kmesiab/weird-earth/internal/vision"
+	"github.com/kmesiab/weird-earth/internal/novelty"
 )
 
-type fixedVision struct{}
-
-func (fixedVision) Name() string { return "fixed" }
-func (fixedVision) Perceive(context.Context, []byte) (vision.Perception, error) {
-	return vision.ParseRaw(`{"description":"busy street with a large screen","proper_nouns":[{"entity":"MODI","type":"business"}],"objects":["screen","tree"]}`)
+// apis are the mocked external endpoints behind one test harness. The harness itself
+// runs the production clients (streetview, geocode, vision, embeddings, geoctx) against them.
+type apis struct {
+	google *apimock.Google
+	vision *apimock.OpenRouter
+	places *apimock.Places
 }
 
-type failingVision struct{ calls int }
+const (
+	seedLat = 35.659500
+	seedLng = 139.700550
+	// scenePerception is what the mocked vision model reports for every frame.
+	scenePerception = `{"description":"busy street with a large screen","proper_nouns":[{"entity":"MODI","type":"business"}],"objects":["screen","tree"]}`
+)
 
-func (*failingVision) Name() string { return "failing-vision" }
-func (v *failingVision) Perceive(context.Context, []byte) (vision.Perception, error) {
-	v.calls++
-	return vision.Perception{}, &llm.HTTPError{Path: "/chat/completions", StatusCode: http.StatusPaymentRequired, Body: "insufficient credits"}
-}
-
-type retryingVision struct {
-	remaining int
-	calls     int
-}
-
-func (v *retryingVision) Name() string { return "retrying-vision" }
-func (v *retryingVision) Perceive(context.Context, []byte) (vision.Perception, error) {
-	v.calls++
-	if v.remaining > 0 {
-		v.remaining--
-		return vision.Perception{}, &llm.HTTPError{Path: "/chat/completions", StatusCode: http.StatusServiceUnavailable, Body: "temporary upstream failure"}
-	}
-	return vision.Perception{Description: "A clear scene.", Objects: []string{"street"}}, nil
-}
-
-type retryingStreetView struct {
-	calls int
-	image []byte
-}
-
-func (*retryingStreetView) Resolve(context.Context, string, string, int) (streetview.Pano, error) {
-	return streetview.Pano{}, errors.New("unused")
-}
-func (s *retryingStreetView) Image(context.Context, string, float64, float64, float64) ([]byte, error) {
-	s.calls++
-	if s.calls < 3 {
-		return nil, &streetview.HTTPError{StatusCode: http.StatusServiceUnavailable, Body: "temporary upstream failure"}
-	}
-	return s.image, nil
-}
-func (*retryingStreetView) Links(context.Context, string) ([]streetview.Link, bool) {
-	return nil, false
-}
-
-type quietCtx struct{}
-
-func (quietCtx) Weather(context.Context, float64, float64) string { return "clear" }
-func (quietCtx) Region(context.Context, float64, float64) string  { return "Shibuya" }
-
-func newHarness(t *testing.T) *Harness {
+// newHarness serves a short road running north from the seed (s0..s6, 10 m apart),
+// with every address geocoding to the seed.
+func newHarness(t *testing.T) (*Harness, *apis) {
 	t.Helper()
+	h, a := newBareHarness(t)
+	a.google.SetGeocode(seedLat, seedLng, "Shibuya Crossing, Tokyo (apimock)")
+	a.google.Road("s", seedLat, seedLng, 0, apimock.Even(6, 10)...)
+	return h, a
+}
+
+// newBareHarness wires a harness to empty mock endpoints; the test lays out its own panoramas.
+func newBareHarness(t *testing.T) (*Harness, *apis) {
+	t.Helper()
+	a := &apis{google: apimock.NewGoogle(t), vision: apimock.NewOpenRouter(t, 64), places: apimock.NewPlaces(t)}
+	a.vision.SetPerception(scenePerception)
 	dir := t.TempDir()
-	hc := &http.Client{Transport: &mock.Transport{PhotoDir: "../../fixtures/photos"}}
-	emb := vision.HashEmbedder{D: 64}
+	emb := a.vision.Embedder()
 	mem, err := memory.Open(filepath.Join(dir, "m.db"), emb.Name(), emb.Dim())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { mem.Close() })
-	if err := mem.StartSession("t", "mock"); err != nil {
+	if err := mem.StartSession("t", "test"); err != nil {
 		t.Fatal(err)
 	}
 	cfg := DefaultConfig()
 	cfg.JournalPath, cfg.FrameDir = filepath.Join(dir, "journal.md"), filepath.Join(dir, "frames")
-	h := &Harness{Cfg: cfg, SV: streetview.New("K", hc), Geo: geocode.Google{Key: "K", HTTP: hc}, Vis: fixedVision{}, Emb: emb,
-		Ctx: quietCtx{}, Mem: mem, Bus: events.NewBus(50)}
+	h := &Harness{Cfg: cfg, SV: a.google.StreetView(), Geo: a.google.Geocoder(), Vis: a.vision.Perceiver(), Emb: emb,
+		Ctx: a.places.Fetcher(), Mem: mem, Bus: events.NewBus(50)}
 	h.Init()
-	return h
+	return h, a
 }
 
 func TestCameraVerbs(t *testing.T) {
-	h := newHarness(t)
+	h, _ := newHarness(t)
 	ctx := context.Background()
 	h.Step(ctx, SearchAddress, map[string]string{"query": "anywhere"})
 	h.Step(ctx, TurnLeft, nil)
@@ -123,10 +94,7 @@ func TestCameraVerbs(t *testing.T) {
 }
 
 func TestForwardNotesAnchorRecall(t *testing.T) {
-	if _, err := os.Stat("../../fixtures/photos/p0.jpg"); err != nil {
-		t.Skip("fixtures missing")
-	}
-	h := newHarness(t)
+	h, a := newHarness(t)
 	ctx := context.Background()
 	h.Step(ctx, SearchAddress, map[string]string{"query": "Shibuya"})
 	start := h.Cam
@@ -136,6 +104,9 @@ func TestForwardNotesAnchorRecall(t *testing.T) {
 	}
 	if o := h.Step(ctx, TakePicture, nil); o.Image == nil || !strings.Contains(o.Text, "MODI") {
 		t.Fatalf("take_picture: %q", o.Text)
+	}
+	if a.google.Calls(apimock.StaticImage) != 1 || a.vision.Calls(apimock.ChatPath) != 1 || a.vision.Calls(apimock.EmbeddingsPath) == 0 {
+		t.Fatalf("take_picture endpoint calls: image=%d vision=%d embed=%d", a.google.Calls(apimock.StaticImage), a.vision.Calls(apimock.ChatPath), a.vision.Calls(apimock.EmbeddingsPath))
 	}
 	if o := h.Step(ctx, TakeNotes, map[string]string{"note": "the screen is blank"}); !strings.Contains(o.Text, "bound to scene") {
 		t.Fatalf("take_notes: %q", o.Text)
@@ -148,11 +119,11 @@ func TestForwardNotesAnchorRecall(t *testing.T) {
 		t.Fatalf("drop_anchor: %q", o.Text)
 	}
 	store := h.Mem.(*memory.Store)
-	anchors := store.History(10)["anchors"].([]map[string]any)
-	if len(anchors) != 1 || !anchors[0]["has_image"].(bool) {
+	anchors := store.History(10).Anchors
+	if len(anchors) != 1 || !anchors[0].HasImage {
 		t.Fatalf("captain's log wasn't fully stored: %#v", anchors)
 	}
-	image, err := store.AnchorImage(anchors[0]["id"].(int64))
+	image, err := store.AnchorImage(anchors[0].ID)
 	if err != nil || len(image) == 0 {
 		t.Fatalf("captain's log image missing from DB: %v", err)
 	}
@@ -161,7 +132,7 @@ func TestForwardNotesAnchorRecall(t *testing.T) {
 	}
 	_, recallEvents, cancel := h.Bus.Subscribe()
 	defer cancel()
-	if o := h.Step(ctx, Recall, map[string]string{"query": "a place called MODI"}); !strings.Contains(o.Text, "exact") {
+	if o := h.Step(ctx, Recall, map[string]string{"query": "a place called MODI"}); !strings.Contains(o.Text, "exact") || !strings.Contains(o.Text, "Shibuya") || !strings.Contains(o.Text, "weather clear") {
 		t.Fatalf("recall entity: %q", o.Text)
 	}
 	select {
@@ -182,28 +153,29 @@ func TestForwardNotesAnchorRecall(t *testing.T) {
 }
 
 func TestSceneNoveltyComesFromEmbeddingSimilarity(t *testing.T) {
+	g := novelty.NewGate(novelty.Thresholds{Familiar: 0.80, Duplicate: 0.92, RevisitMeters: 12})
 	tests := []struct {
 		name      string
-		matches   []memory.Hit
+		matches   []novelty.Match
 		available bool
 		revisit   int
 		want      string
 		wantVisit int
 	}{
-		{name: "no prior scenes", available: true, want: sceneNovel},
-		{name: "low similarity", matches: []memory.Hit{{Similarity: 0.79}}, available: true, want: sceneNovel},
-		{name: "threshold similarity", matches: []memory.Hit{{Similarity: 0.80}}, available: true, want: sceneFamiliar},
-		{name: "same panorama remains embedding-novel", matches: []memory.Hit{{Similarity: 0.2}}, available: true, revisit: 1, want: sceneNovel, wantVisit: 1},
-		{name: "memory unavailable", available: false, want: sceneUnknown},
+		{name: "no prior scenes", available: true, want: novelty.StatusNovel},
+		{name: "low similarity", matches: []novelty.Match{{Similarity: 0.79}}, available: true, want: novelty.StatusNovel},
+		{name: "threshold similarity", matches: []novelty.Match{{Similarity: 0.80}}, available: true, want: novelty.StatusFamiliar},
+		{name: "same panorama remains embedding-novel", matches: []novelty.Match{{Similarity: 0.2}}, available: true, revisit: 1, want: novelty.StatusNovel, wantVisit: 1},
+		{name: "memory unavailable", available: false, want: novelty.StatusUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := assessNovelty(tt.matches, tt.available, tt.revisit, 0.80)
-			if got.status != tt.want {
-				t.Fatalf("assessment = %q; want %q", got.status, tt.want)
+			got := g.Assess(tt.matches, tt.available, novelty.Place{}, nil, tt.revisit)
+			if got.Status != tt.want {
+				t.Fatalf("assessment = %q; want %q", got.Status, tt.want)
 			}
-			if got.revisit != tt.wantVisit {
-				t.Fatalf("revisit count = %d; want %d", got.revisit, tt.wantVisit)
+			if got.Revisit.TimesBefore != tt.wantVisit {
+				t.Fatalf("revisit count = %d; want %d", got.Revisit.TimesBefore, tt.wantVisit)
 			}
 		})
 	}
@@ -211,9 +183,9 @@ func TestSceneNoveltyComesFromEmbeddingSimilarity(t *testing.T) {
 
 func TestRecurringNameDoesNotSuppressNovelty(t *testing.T) {
 	sc := &memory.Scene{ID: 2, Description: "A new scene with an old shop name."}
-	n := sceneNotes{
+	n := SceneNotes{
 		shared:     []memory.EntityHit{{Entity: "MODI", Match: "exact", SceneID: 1}},
-		assessment: assessNovelty(nil, true, 0, 0.80),
+		assessment: novelty.NewGate(novelty.DefaultThresholds()).Assess(nil, true, novelty.Place{}, nil, 0),
 	}
 	text := sceneText(sc, n)
 	if !strings.Contains(text, "SCENE NOVELTY: NOVEL") || !strings.Contains(text, "RECURRING NAME") || strings.Contains(text, "SALIENT") {
@@ -221,8 +193,20 @@ func TestRecurringNameDoesNotSuppressNovelty(t *testing.T) {
 	}
 }
 
+func TestSceneText_ProximityUnknown(t *testing.T) {
+	sc := &memory.Scene{ID: 1, Description: "a red door"}
+	n := SceneNotes{assessment: novelty.Assessment{Status: novelty.StatusNovel, Revisit: novelty.Revisit{ProximityUnknown: true}}}
+	text := sceneText(sc, n)
+	if !strings.Contains(text, "PLACE REVISIT: proximity check unavailable") {
+		t.Fatalf("observation = %q", text)
+	}
+	if strings.Contains(text, "within") {
+		t.Fatalf("a failed proximity check must not look like a distance revisit: %q", text)
+	}
+}
+
 func TestSystemPromptUsesEngineNoveltyAssessment(t *testing.T) {
-	for _, phrase := range []string{"Treat NOVEL as a salience candidate", "A RECURRING NAME is context only", "If memory is UNKNOWN, do not assume the scene is new"} {
+	for _, phrase := range []string{"Treat NOVEL as a salience candidate", "A RECURRING NAME is context only", "If memory is UNKNOWN, do not assume the scene is new", "visual embedding"} {
 		if !strings.Contains(SystemPrompt, phrase) {
 			t.Errorf("system prompt missing %q", phrase)
 		}
@@ -230,10 +214,13 @@ func TestSystemPromptUsesEngineNoveltyAssessment(t *testing.T) {
 	if strings.Contains(SystemPrompt, "SALIENT — follow it up") {
 		t.Fatal("system prompt still treats repeated names as salient")
 	}
+	if strings.Contains(SystemPrompt, "place context") {
+		t.Fatal("system prompt still includes place context in the scene embedding")
+	}
 }
 
 func TestLLMDriverReceivesEngineNoveltyAssessment(t *testing.T) {
-	h := newHarness(t)
+	h, _ := newHarness(t)
 	if obs := h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"}); strings.HasPrefix(obs.Text, "ERROR:") {
 		t.Fatal(obs.Text)
 	}
@@ -276,7 +263,7 @@ func TestLLMDriverReceivesEngineNoveltyAssessment(t *testing.T) {
 }
 
 func TestToolSchemas(t *testing.T) {
-	h := newHarness(t)
+	h, _ := newHarness(t)
 	got := map[string]bool{}
 	for _, s := range ToolSchemas(h.Tools()) {
 		got[s.Function.Name] = true
@@ -292,7 +279,7 @@ func TestToolSchemas(t *testing.T) {
 }
 
 func TestLLMDriverExcludesPrivateReasoning(t *testing.T) {
-	h := newHarness(t)
+	h, _ := newHarness(t)
 
 	var reqReasoning map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -332,23 +319,22 @@ func TestLLMDriverExcludesPrivateReasoning(t *testing.T) {
 		t.Fatal(err)
 	}
 	history := store.History(10)
-	tsArr, ok := history["thoughts"].([]map[string]any)
-	if !ok || len(tsArr) != 1 {
-		t.Fatalf("expected one thought in history; got %#v", history["thoughts"])
+	tsArr := history.Thoughts
+	if len(tsArr) != 1 {
+		t.Fatalf("expected one thought in history; got %#v", history.Thoughts)
 	}
-	if _, exists := tsArr[0]["reasoning"]; exists {
-		t.Fatalf("reasoning appeared in history thought — legacy column must stay out of API responses")
+	if raw, _ := json.Marshal(tsArr[0]); strings.Contains(string(raw), "reasoning") {
+		t.Fatalf("reasoning appeared in history thought — legacy column must stay out of API responses: %s", raw)
 	}
-	if tsArr[0]["thought"] != "I notice an unusual doorway and want to inspect it." {
-		t.Fatalf("stored thought = %q", tsArr[0]["thought"])
+	if tsArr[0].Thought != "I notice an unusual doorway and want to inspect it." {
+		t.Fatalf("stored thought = %q", tsArr[0].Thought)
 	}
 }
 
 func TestLLMDriverStopsAndReportsVisionFailure(t *testing.T) {
-	h := newHarness(t)
+	h, a := newHarness(t)
 	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
-	perceiver := &failingVision{}
-	h.Vis = perceiver
+	a.vision.FailAlways(apimock.Failure{Status: http.StatusPaymentRequired, Body: "insufficient credits"})
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
@@ -366,8 +352,8 @@ func TestLLMDriverStopsAndReportsVisionFailure(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("driver made %d model requests after vision failed; want 1", calls)
 	}
-	if perceiver.calls != 1 {
-		t.Fatalf("driver retried permanent vision failure %d times; want 1", perceiver.calls)
+	if n := a.vision.Calls(apimock.ChatPath); n != 1 {
+		t.Fatalf("driver retried permanent vision failure %d times; want 1", n)
 	}
 	past, _, cancel := h.Bus.Subscribe()
 	defer cancel()
@@ -387,13 +373,12 @@ func TestLLMDriverStopsAndReportsVisionFailure(t *testing.T) {
 }
 
 func TestPictureRetriesTransientVisionError(t *testing.T) {
-	h := newHarness(t)
+	h, a := newHarness(t)
 	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
-	perceiver := &retryingVision{remaining: 2}
-	h.Vis = perceiver
+	a.vision.FailNext(2, apimock.Failure{Status: http.StatusServiceUnavailable, Body: "temporary upstream failure"})
 	obs := h.Step(context.Background(), TakePicture, nil)
-	if strings.HasPrefix(obs.Text, "ERROR:") || perceiver.calls != 3 {
-		t.Fatalf("picture after transient failures = %q; vision calls = %d", obs.Text, perceiver.calls)
+	if n := a.vision.Calls(apimock.ChatPath); strings.HasPrefix(obs.Text, "ERROR:") || n != 3 {
+		t.Fatalf("picture after transient failures = %q; vision calls = %d", obs.Text, n)
 	}
 	if h.fatalErr != nil {
 		t.Fatalf("transient vision failures stayed fatal: %v", h.fatalErr)
@@ -401,13 +386,12 @@ func TestPictureRetriesTransientVisionError(t *testing.T) {
 }
 
 func TestPictureStopsAfterTransientRetryLimit(t *testing.T) {
-	h := newHarness(t)
+	h, a := newHarness(t)
 	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
-	perceiver := &retryingVision{remaining: 10}
-	h.Vis = perceiver
+	a.vision.FailNext(10, apimock.Failure{Status: http.StatusServiceUnavailable, Body: "temporary upstream failure"})
 	obs := h.Step(context.Background(), TakePicture, nil)
-	if perceiver.calls != maxCaptureAttempts || !strings.HasPrefix(obs.Text, "ERROR: unable to see current scene:") {
-		t.Fatalf("picture after retry limit = %q; vision calls = %d", obs.Text, perceiver.calls)
+	if n := a.vision.Calls(apimock.ChatPath); n != maxCaptureAttempts || !strings.HasPrefix(obs.Text, "ERROR: unable to see current scene:") {
+		t.Fatalf("picture after retry limit = %q; vision calls = %d", obs.Text, n)
 	}
 	if h.fatalErr == nil {
 		t.Fatal("exhausted vision retries did not stop the run")
@@ -415,20 +399,12 @@ func TestPictureStopsAfterTransientRetryLimit(t *testing.T) {
 }
 
 func TestPictureRetriesTransientImageFetch(t *testing.T) {
-	if _, err := os.Stat("../../fixtures/photos/p0.jpg"); err != nil {
-		t.Skip("fixtures missing")
-	}
-	image, err := os.ReadFile("../../fixtures/photos/p0.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := newHarness(t)
-	sv := &retryingStreetView{image: image}
-	h.SV = sv
-	h.Cam = Camera{Pano: "fixture", Lat: 35.6595, Lng: 139.7005}
+	h, a := newHarness(t)
+	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
+	a.google.FailImages(2, http.StatusServiceUnavailable)
 	obs := h.Step(context.Background(), TakePicture, nil)
-	if strings.HasPrefix(obs.Text, "ERROR:") || sv.calls != 3 {
-		t.Fatalf("picture after transient fetch failures = %q; image calls = %d", obs.Text, sv.calls)
+	if n := a.google.Calls(apimock.StaticImage); strings.HasPrefix(obs.Text, "ERROR:") || n != 3 {
+		t.Fatalf("picture after transient fetch failures = %q; image calls = %d", obs.Text, n)
 	}
 	if h.fatalErr != nil {
 		t.Fatalf("transient image failures stayed fatal: %v", h.fatalErr)
@@ -436,16 +412,15 @@ func TestPictureRetriesTransientImageFetch(t *testing.T) {
 }
 
 func TestPictureDoesNotRetryCreditErrors(t *testing.T) {
-	h := newHarness(t)
+	h, a := newHarness(t)
 	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
-	perceiver := &failingVision{}
-	h.Vis = perceiver
+	a.vision.FailAlways(apimock.Failure{Status: http.StatusPaymentRequired, Body: "insufficient credits"})
 	obs := h.Step(context.Background(), TakePicture, nil)
 	if !strings.Contains(obs.Text, "HTTP 402: insufficient credits") {
 		t.Fatalf("picture error = %q", obs.Text)
 	}
-	if perceiver.calls != 1 {
-		t.Fatalf("credit failure retried %d times; want 1", perceiver.calls)
+	if n := a.vision.Calls(apimock.ChatPath); n != 1 {
+		t.Fatalf("credit failure retried %d times; want 1", n)
 	}
 	if h.fatalErr == nil || !errors.Is(h.fatalErr, errUnableToSee) {
 		t.Fatalf("credit error was not fatal: %v", h.fatalErr)
