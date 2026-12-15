@@ -2,12 +2,11 @@ package llm
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -16,28 +15,20 @@ import (
 // Callers that publish user-visible text should keep these separate from onDelta.
 // Tool-call fragments are accumulated by index and returned on the final message.
 func (c *Client) ChatStream(ctx context.Context, req ChatRequest, onDelta, onReasoning func(string)) (Message, error) {
-	body, err := json.Marshal(struct {
+	hr, err := c.newPost(ctx, "/chat/completions", struct {
 		ChatRequest
 		Stream bool `json:"stream"`
 	}{req, true})
 	if err != nil {
 		return Message{}, err
 	}
-	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return Message{}, err
-	}
-	hr.Header.Set("Authorization", "Bearer "+c.Key)
-	hr.Header.Set("Content-Type", "application/json")
-	hr.Header.Set("X-Title", "weird-earth")
 	resp, err := c.HTTP.Do(hr)
 	if err != nil {
 		return Message{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		return Message{}, &HTTPError{Path: "chat stream", StatusCode: resp.StatusCode, Body: string(b), RetryAfterHeader: resp.Header.Get("Retry-After")}
+		return Message{}, httpError("chat stream", resp)
 	}
 	var content strings.Builder
 	calls := map[int]*ToolCall{}
@@ -97,13 +88,8 @@ func (c *Client) ChatStream(ctx context.Context, req ChatRequest, onDelta, onRea
 	if err := sc.Err(); err != nil {
 		return Message{}, err
 	}
-	idx := make([]int, 0, len(calls))
-	for i := range calls {
-		idx = append(idx, i)
-	}
-	sort.Ints(idx)
 	m := Message{Role: "assistant", Content: content.String()}
-	for _, i := range idx {
+	for _, i := range slices.Sorted(maps.Keys(calls)) {
 		m.ToolCalls = append(m.ToolCalls, *calls[i])
 	}
 	return m, nil

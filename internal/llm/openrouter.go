@@ -94,9 +94,9 @@ type Tool struct {
 }
 
 type ToolFunction struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Parameters  map[string]any `json:"parameters"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Parameters  Schema `json:"parameters"`
 }
 
 // JPEGPart wraps image bytes as a data-URL image part.
@@ -104,39 +104,67 @@ func JPEGPart(img []byte) Part {
 	return Part{Type: "image_url", ImageURL: &ImageURL{URL: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(img)}}
 }
 
-func (c *Client) post(ctx context.Context, path string, in, out any) error {
+// newPost builds an authenticated JSON POST to path.
+func (c *Client) newPost(ctx context.Context, path string, in any) (*http.Request, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Title", "weird-earth")
+	return req, nil
+}
+
+// httpError reads a non-200 reply into an *HTTPError labelled with path.
+func httpError(path string, resp *http.Response) *HTTPError {
+	b, _ := io.ReadAll(resp.Body)
+	return &HTTPError{Path: path, StatusCode: resp.StatusCode, Body: string(b), RetryAfterHeader: resp.Header.Get("Retry-After")}
+}
+
+func (c *Client) post(ctx context.Context, path string, in, out any) error {
+	req, err := c.newPost(ctx, path, in)
+	if err != nil {
+		return err
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return &HTTPError{Path: path, StatusCode: resp.StatusCode, Body: string(b), RetryAfterHeader: resp.Header.Get("Retry-After")}
+		return httpError(path, resp)
 	}
+	b, _ := io.ReadAll(resp.Body)
 	return json.Unmarshal(b, out)
 }
 
 type ChatRequest struct {
-	Model          string         `json:"model"`
-	Messages       []Message      `json:"messages"`
-	Tools          []Tool         `json:"tools,omitempty"`
-	MaxTokens      int            `json:"max_tokens,omitempty"`
-	Temperature    *float64       `json:"temperature,omitempty"`
-	ResponseFormat map[string]any `json:"response_format,omitempty"`
-	Reasoning      map[string]any `json:"reasoning,omitempty"` // OpenRouter unified reasoning control
+	Model          string          `json:"model"`
+	Messages       []Message       `json:"messages"`
+	Tools          []Tool          `json:"tools,omitempty"`
+	MaxTokens      int             `json:"max_tokens,omitempty"`
+	Temperature    *float64        `json:"temperature,omitempty"`
+	ResponseFormat *ResponseFormat `json:"response_format,omitempty"`
+	Reasoning      *Reasoning      `json:"reasoning,omitempty"` // OpenRouter unified reasoning control
 }
+
+// ResponseFormat is the chat response_format object, e.g. {"type": "json_object"}.
+type ResponseFormat struct {
+	Type string `json:"type"`
+}
+
+// Reasoning is OpenRouter's unified reasoning control.
+type Reasoning struct {
+	Enabled bool `json:"enabled"`
+}
+
+// ReasoningOff disables provider reasoning tokens.
+func ReasoningOff() *Reasoning { return &Reasoning{Enabled: false} }
 
 // Chat returns the first choice's message.
 func (c *Client) Chat(ctx context.Context, req ChatRequest) (Message, error) {
@@ -174,6 +202,11 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (Message, error) {
 	}, nil
 }
 
+type embedRequest struct {
+	Model string `json:"model"`
+	Input string `json:"input"`
+}
+
 // Embed returns one embedding vector.
 func (c *Client) Embed(ctx context.Context, model, text string) ([]float32, error) {
 	var out struct {
@@ -181,7 +214,7 @@ func (c *Client) Embed(ctx context.Context, model, text string) ([]float32, erro
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
 	}
-	if err := c.post(ctx, "/embeddings", map[string]any{"model": model, "input": text}, &out); err != nil {
+	if err := c.post(ctx, "/embeddings", embedRequest{Model: model, Input: text}, &out); err != nil {
 		return nil, err
 	}
 	if len(out.Data) == 0 {

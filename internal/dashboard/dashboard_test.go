@@ -7,13 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kmesiab/weird-earth/internal/apimock"
 	"github.com/kmesiab/weird-earth/internal/events"
 	"github.com/kmesiab/weird-earth/internal/memory"
-	"github.com/kmesiab/weird-earth/internal/vision"
 )
 
 func TestAnchorImageServedFromDatabase(t *testing.T) {
-	emb := vision.HashEmbedder{D: 8}
+	emb := apimock.NewOpenRouter(t, 8).Embedder()
 	store, err := memory.Open(filepath.Join(t.TempDir(), "memory.db"), emb.Name(), emb.Dim())
 	if err != nil {
 		t.Fatal(err)

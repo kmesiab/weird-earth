@@ -8,6 +8,7 @@ import (
 	"github.com/kmesiab/weird-earth/internal/entities"
 	"github.com/kmesiab/weird-earth/internal/geocode"
 	"github.com/kmesiab/weird-earth/internal/memory"
+	"github.com/kmesiab/weird-earth/internal/policy"
 	"github.com/kmesiab/weird-earth/internal/streetview"
 	"github.com/kmesiab/weird-earth/internal/vision"
 )
@@ -17,8 +18,10 @@ import (
 // StreetView is the imagery + navigation backend (Static API + Tiles metadata).
 type StreetView interface {
 	Resolve(ctx context.Context, location, panoID string, radiusM int) (streetview.Pano, error)
+	ResolveAddress(ctx context.Context, location string, radiusM int) (streetview.Pano, error)
 	Image(ctx context.Context, panoID string, heading, pitch, fov float64) ([]byte, error)
 	Links(ctx context.Context, panoID string) ([]streetview.Link, bool)
+	Node(ctx context.Context, panoID string) (streetview.Node, bool)
 }
 
 // Geocoder turns an address into coordinates.
@@ -53,8 +56,17 @@ type Memory interface {
 	FindEntity(q string, exclude int64) ([]memory.EntityHit, error)
 	SharedEntities(sceneID int64, ents []entities.Entity) ([]memory.EntityHit, error)
 	SceneCountAtPano(pano string) int
-	DuplicateAnchor(vec []float32, pano string, sceneID int64, threshold float64) (*memory.Anchor, error)
+	VisitCount(pano string) int
+	RecentVisits(limit int) []memory.Visit
+	DuplicateAnchor(vec []float32, pano string, sceneID int64, judge memory.DuplicateJudge) (*memory.Anchor, error)
 	InsertAnchor(a memory.AnchorEntry) (int64, error)
 	Session() int64
-	Stats() map[string]int
+	Stats() memory.Stats
+}
+
+// PolicyEngine evaluates behavior policies against a travel-state snapshot.
+// *policy.Engine is the concrete type.
+type PolicyEngine interface {
+	Lookback() int
+	Evaluate(s policy.State) []policy.Advice
 }

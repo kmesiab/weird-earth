@@ -49,18 +49,23 @@ No bounding boxes, no separate detector or NER call.
 
 All in `memory.db` (SQLite + [sqlite-vec](https://github.com/asg017/sqlite-vec), loaded through the cgo bindings on `mattn/go-sqlite3`).
 
-* **Long-term / semantic**: each scene is embedded (`openai/text-embedding-3-small`, 1536-d, via OpenRouter) over `NOTE ⧺ VISUAL description ⧺ NAMES ⧺ OBJECTS ⧺ LATLNG ⧺ WEATHER (Open-Meteo) ⧺ REGION (Nominatim reverse)`. On every new scene, a kNN query compares that full scene against memory: cosine similarity ≥ 0.80 is **FAMILIAR**; a lower score is **NOVEL** and prompts the model to inspect what is distinctive. An exact panorama revisit is reported separately. Failed similarity lookup is **UNKNOWN**, never assumed novel.
+* **Long-term / semantic**: each scene is embedded (`openai/text-embedding-3-small`, 1536-d, via OpenRouter) over the visual text `NOTE ⧺ VISUAL description ⧺ NAMES ⧺ OBJECTS`. Latitude, longitude, weather (Open-Meteo), and region (Nominatim reverse) are stored on the scene and returned with retrieval, but they are not part of the embedding. On every new scene, a kNN query compares that visual embedding against memory: cosine similarity ≥ 0.80 is **FAMILIAR**; a lower score is **NOVEL** and prompts the model to inspect what is distinctive. An exact panorama revisit is reported separately. Failed similarity lookup is **UNKNOWN**, never assumed novel.
 * **Entities**: proper nouns go into `entities(scene_id, entity, entity_norm, type)`. A repeated name is reported as **RECURRING NAME** context and does not determine novelty or salience. `recall` matches names exactly, by substring, and fuzzily (Levenshtein ≥ 0.75).
-* **Spatial**: every pano visit goes into `visits`; road hints mark each direction `visited` / `UNEXPLORED`; `recall "near here"` does a bounding-box prefilter in SQL plus an exact haversine check.
+* **Spatial**: every pano visit goes into `visits`. Road lines name each link `unexplored` or `visited` with a visit count. A `LOOP` line is added when the recent window stays inside a small set of panoramas; it recommends an unexplored link, `recall`, or `search_address`, and the model still chooses. `recall "near here"` does a bounding-box prefilter in SQL plus an exact haversine check.
+* **Place vs picture**: `internal/novelty` is the only similarity gate. Visual cosine ≥ 0.80 is **FAMILIAR**. The same panorama, or another scene within 12 m, is reported separately as **PANORAMA REVISIT** or **PLACE REVISIT**. `drop_anchor` uses the same gate at cosine ≥ 0.92, and only against anchored scenes.
 * **Anchors**: complete captain's-log records in `anchors`, including the observation, field notes, image bytes, and a link to the scene's stored context. `drop_anchor` refuses a duplicate: the same pano, or cosine ≥ 0.92 to an anchored scene.
 * **Short-term**: a rolling window of raw observations in process. The LLM driver keeps the last 2 frames as images; `working` rows let the next session's digest say how the last one ended.
 * **Notes**: a note binds to the *active scene* (the last picture, if the camera hasn't moved) and that scene is re-embedded right away. With no active scene, it binds to the next scene captured. Notes also ride into the next database-backed log entry.
 
-Tables: `sessions, visits, scenes(… objects JSON, note …), scene_vec (vec0 float[1536], cosine), entities, anchors(… notes JSON, copyright, image BLOB …), working, meta`.
+Tables: `sessions, visits, scenes(… objects JSON, note …), scene_vec (vec0 float[1536], cosine), entities, anchors(… notes JSON, copyright, image BLOB …), working, thoughts, meta`.
+
+Schema changes are versioned with [goose](https://github.com/pressly/goose) and embedded in the binary (`internal/memory/migrations`, `embed.FS`). `0001` creates the baseline tables, `0002` adds anchor columns when an older database lacks them, `0003` backfills legacy anchor images and notes, `0004` creates the `vec0` table at the configured embedding dimension, and `0005` adds the per-scene `embed_format` marker and the `scene_vec_retired` table. Goose is the path that runs: this sqlite-vec build accepts `CREATE VIRTUAL TABLE` inside goose's transaction. `PRAGMA user_version` is set to the latest version after a successful open. Databases created before goose have `user_version` 0; the idempotent migrations adopt them without dropping rows. If goose returns an error, the same steps replay from `user_version` (`ApplyFallback`). The embedding model and dimension are still pinned in `meta` before the store is used.
+
+Repositories are split by aggregate (`store.go`, `scene.go`, `visit.go`, `entity.go`, `anchor.go`, `working.go`, `history.go`). Tools in `internal/loop` take narrow interfaces and are constructed in `Harness.Init`. `internal/explore` computes road facts; `internal/policy` holds behavior policies (`LoopDetectingPolicy` adds the `LOOP` line) and the `Engine` the harness calls to evaluate them.
 
 ## Captain's log
 
-The captain's log is stored only in SQLite. Each `anchors` row stores its title, observation, field notes, image BLOB, copyright, and timestamp; its linked scene supplies location, camera pose, description, entities, objects, weather, and region. Existing databases add these columns automatically and copy legacy frame or log images and field notes into SQLite when the old files are still available. Old log files are left untouched; new entries are never written to Git.
+The captain's log is stored only in SQLite. Each `anchors` row stores its title, observation, field notes, image BLOB, copyright, and timestamp; its linked scene supplies location, camera pose, description, entities, objects, weather, and region. Opening the database runs the goose migrations, which add missing anchor columns and copy legacy frame or log images and field notes into SQLite when the old files are still available. Old log files are left untouched; new entries are never written to Git.
 
 ## Dashboard
 
@@ -116,7 +121,11 @@ Flags: `-turn-step -pitch-step -fov-step -vision-model -vision-max-tokens -embed
 
 Transient Street View image or vision failures (timeouts, connection resets, HTTP 408, 429, and 5xx) are retried up to two times with backoff, honoring `Retry-After` up to 10 seconds. If they keep failing, or if a permanent error such as 401/402 occurs, exploration stops and reports the cause instead of asking the model to retry indefinitely. The dashboard's last tool call shows the failure while `-hold` keeps the session available for inspection.
 
-Without `OPENROUTER_API_KEY`, vision and embeddings fall back to a stub perceiver and a hashing embedder. The default `-driver llm` does not start without that key.
+`OPENROUTER_API_KEY` is required: vision, embeddings and the driver model all use it, and the process exits at startup without it.
+
+## Tests
+
+`go test -race ./...` makes no network calls. Only the external endpoints are mocked: `internal/apimock` starts httptest servers for Google (Street View Static image and metadata, Map Tiles session and metadata, Geocoding), OpenRouter (vision chat and embeddings), and Open-Meteo / Nominatim. Tests point the production clients at them through their base-URL fields, so the agent loop, tools, and walker run unmodified. Each test lays out its own panoramas.
 
 ## Docker
 
@@ -143,4 +152,4 @@ Driver (public field-note narration + tool selection) defaults to OpenRouter's f
 
 ## Terms
 
-Google Maps Platform terms restrict caching Street View imagery and using Maps content for ML/"machine interpretation". This is a personal experiment. Keep the copyright line that each entry shows. Live-mode frames are a redistribution question under those terms; the bundled mock fixtures are CC0 Wikimedia Commons photos and are fine to ship.
+Google Maps Platform terms restrict caching Street View imagery and using Maps content for ML/"machine interpretation". This is a personal experiment. Keep the copyright line that each entry shows. Saved frames are a redistribution question under those terms.

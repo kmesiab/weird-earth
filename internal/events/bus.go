@@ -21,7 +21,25 @@ const (
 	KindRecall  = "recall"  // recall query + hits
 	KindStats   = "stats"   // memory stats
 	KindHistory = "history" // prior-session visits/anchors/notes loaded from memory at startup
+	KindNovelty = "novelty" // per-capture novelty assessment (Novelty)
 )
+
+// Novelty is the KindNovelty payload: one capture's novelty assessment, keyed by
+// scene and panorama so the dashboard can correlate it with the scene event.
+type Novelty struct {
+	SceneID          int64    `json:"scene_id"`
+	Pano             string   `json:"pano"`
+	Turn             int      `json:"turn"`
+	Status           string   `json:"status"`           // NOVEL, FAMILIAR or UNKNOWN
+	Similarity       *float64 `json:"similarity"`       // closest prior scene's cosine; null when there is no prior scene
+	Threshold        float64  `json:"threshold"`        // familiar threshold
+	ClosestSceneID   *int64   `json:"closest_scene_id"` // null when there is no prior scene
+	FamiliarCount    int      `json:"familiar"`         // prior matches at or above the threshold
+	PanoRevisits     int      `json:"pano_revisits"`    // earlier scenes at this panorama
+	SamePano         bool     `json:"same_pano"`
+	Nearby           bool     `json:"nearby"`            // an earlier scene within the revisit radius
+	ProximityUnknown bool     `json:"proximity_unknown"` // the nearby lookup failed
+}
 
 type Event struct {
 	Kind string    `json:"kind"`

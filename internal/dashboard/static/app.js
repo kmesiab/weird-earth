@@ -28,6 +28,16 @@ let stepMeta = [];         // {number,lat,lng,pano,jump} per visit event
 
 // ---- journey + log ----
 const framesByTurn = {};   // turn -> base64 jpeg
+const novelties = {};         // scene id -> novelty event {status, similarity, threshold}
+function renderNovelty(id) {
+  const d = novelties[id];
+  const chips = $("scenes").querySelector(`.scene .chips[data-scene="${id}"]`);
+  if (!d || !chips) return;
+  chips.querySelector(".novelty")?.remove();
+  const sim = typeof d.similarity === "number" ? ` ${d.similarity.toFixed(2)}` : "";
+  const thr = typeof d.threshold === "number" ? ` / ${d.threshold.toFixed(2)}` : "";
+  chips.insertAdjacentHTML("afterbegin", `<span class="chip flag novelty" title="closest prior scene similarity / familiar threshold">${esc(d.status)}${sim}${thr}</span>`);
+}
 const thoughts = [];       // {turn, text, ts, camera, sceneId}
 const journey = [];        // {type: thought|visit|note|anchor, ts, ...} chronological
 const logs = [];           // anchor entries for the Captain's log tab, newest first
@@ -664,11 +674,16 @@ const H = {
     const div = document.createElement("div"); div.className = "scene";
     div.innerHTML = `<div class="hdr">#${d.id} · ${esc(d.pano)} · ${esc(d.region)} · ${esc(d.weather)}</div>
       <div>${esc(s.description)}</div>${d.note ? `<div class="noted small">note: ${esc(d.note)}</div>` : ""}
-      <div class="chips">${flags}${nouns}${objs}</div>`;
+      <div class="chips" data-scene="${d.id}">${flags}${nouns}${objs}</div>`;
     $("scenes").replaceChildren(div);
+    renderNovelty(d.id);
     // link this scene to the most recent thought at the same turn
     const idx = thoughts.findIndex((e) => e.turn === d.turn && e.sceneId == null);
     if (idx >= 0) thoughts[idx].sceneId = d.id;
+  },
+  novelty(d) {
+    novelties[d.scene_id] = d;
+    renderNovelty(d.scene_id);
   },
   note(d, ts) {
     journey.push({ type: "note", ts, note: d.note, lat: d.lat, lng: d.lng, heading: d.heading });
