@@ -236,6 +236,53 @@ func TestOpenMigratesLegacyAnchorImageIntoDatabase(t *testing.T) {
 	assertLatestMigration(t, s.DB)
 }
 
+// A pre-goose anchor whose frame and markdown files are gone must still
+// migrate: the row stays, with an empty image, and the store opens.
+func TestOpen_PreGooseAnchorWithMissingImageKeepsRow(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "legacy.db")
+	legacy, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(previousScenesTable); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`CREATE TABLE anchors (id INTEGER PRIMARY KEY, scene_id INTEGER NOT NULL, ts TEXT NOT NULL, title TEXT NOT NULL, observation TEXT NOT NULL, log_ref TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO scenes(session_id,turn,ts,pano_id,lat,lon,heading,pitch,fov,image_path,description,weather,region,objects,note,embed_text,embed_model,perceiver)
+		VALUES (1,1,'t','legacy-pano',35.66,139.70,0,0,90,?,'legacy scene','clear','Shibuya','[]','','','hash','test')`, filepath.Join(dir, "missing.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO anchors(scene_id,ts,title,observation,log_ref) VALUES (1,'t','Lost frame','still logged',?)`, "oldsha "+filepath.Join(dir, "missing.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	emb := apimock.NewOpenRouter(t, 128).Embedder()
+	s, err := Open(dbPath, emb.Name(), emb.Dim())
+	if err != nil {
+		t.Fatalf("open pre-goose database with missing anchor image: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	var title, observation string
+	var logRef sql.NullString
+	if err := s.DB.QueryRow(`SELECT title, observation, log_ref FROM anchors WHERE id=1`).Scan(&title, &observation, &logRef); err != nil {
+		t.Fatal(err)
+	}
+	if title != "Lost frame" || observation != "still logged" || logRef.String != "oldsha "+filepath.Join(dir, "missing.md") {
+		t.Fatalf("anchor after migration = %q %q %v", title, observation, logRef)
+	}
+	image, err := s.AnchorImage(1)
+	if err != nil || len(image) != 0 {
+		t.Fatalf("anchor image = %q, %v; want empty", image, err)
+	}
+	assertLatestMigration(t, s.DB)
+}
+
 func TestOpenRejectsOtherModel(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "m.db")
 	s, err := Open(p, "a", 8)

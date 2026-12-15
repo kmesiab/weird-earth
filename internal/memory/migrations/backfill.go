@@ -18,7 +18,8 @@ func legacyBackfillMigration() *goose.Migration {
 }
 
 // backfillLegacyAnchors copies legacy frame bytes and markdown field notes
-// into anchors. Missing files leave the row in place. Re-running is safe:
+// into anchors. Missing files leave the row in place with an empty image
+// (a nil []byte binds as NULL, so COALESCE keeps image NOT NULL). Re-running is safe:
 // rows that already have an image and notes are skipped.
 func backfillLegacyAnchors(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `SELECT a.id,s.image_path,s.note,a.notes,COALESCE(a.log_ref,'') FROM anchors a JOIN scenes s ON s.id=a.scene_id WHERE length(a.image)=0 OR (a.notes='[]' AND s.note<>'')`)
@@ -70,7 +71,7 @@ func backfillLegacyAnchors(ctx context.Context, tx *sql.Tx) error {
 				notes = string(b)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE anchors SET image=CASE WHEN length(image)=0 THEN ? ELSE image END,
+		if _, err := tx.ExecContext(ctx, `UPDATE anchors SET image=CASE WHEN length(image)=0 THEN COALESCE(?, X'') ELSE image END,
 			notes=CASE WHEN notes='[]' THEN ? ELSE notes END,
 			log_ref=CASE WHEN length(?)>0 THEN NULL ELSE log_ref END WHERE id=?`, img, notes, img, item.id); err != nil {
 			return err
