@@ -39,9 +39,6 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		cfg = retry.DefaultConfig()
 	}
 	bodyCanReplay := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
-	if !bodyCanReplay {
-		cfg.MaxRetries = 0
-	}
 	attempts := 0
 	var nextBody io.ReadCloser
 	defer func() {
@@ -68,10 +65,17 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 				_ = resp.Body.Close()
 				lastResp = nil
 			}
-			if attempts <= cfg.MaxRetries && bodyCanReplay && req.Body != nil && req.Body != http.NoBody && retry.Retryable(err) {
-				nextBody, err = req.GetBody()
-				if err != nil {
+			if retry.Retryable(err) {
+				if !bodyCanReplay {
+					// Stop here and prevent outer retry layers from replaying the body.
 					return &retry.ExhaustedError{Err: err}
+				}
+				if attempts <= cfg.MaxRetries && req.Body != nil && req.Body != http.NoBody {
+					var bodyErr error
+					nextBody, bodyErr = req.GetBody()
+					if bodyErr != nil {
+						return &retry.ExhaustedError{Err: bodyErr}
+					}
 				}
 			}
 			return err

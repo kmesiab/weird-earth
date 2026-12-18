@@ -1,6 +1,7 @@
 package retryhttp
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -193,6 +194,57 @@ func TestTransportRetriesNetworkTimeout(t *testing.T) {
 	resp.Body.Close()
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("calls = %d; want 2", got)
+	}
+}
+
+func TestTransportReplaysPostBodyAfterNetworkError(t *testing.T) {
+	const payload = `{"payload":"intact"}`
+	var bodies []string
+	transport := &Transport{
+		Base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			body, err := io.ReadAll(req.Body)
+			req.Body.Close()
+			if err != nil {
+				return nil, err
+			}
+			bodies = append(bodies, string(body))
+			if len(bodies) == 1 {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}),
+		Config: retry.Config{MaxRetries: 1, BaseDelay: time.Millisecond},
+	}
+	client := transport.Client()
+	resp, err := client.Post("http://example.com", "application/json", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("POST failed after a retryable network error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(bodies) != 2 || bodies[0] != payload || bodies[1] != payload {
+		t.Fatalf("status = %d, bodies = %q; want 200 and the full payload on both attempts", resp.StatusCode, bodies)
+	}
+}
+
+func TestTransportDoesNotRetryNonReplayableBodyOnNetworkError(t *testing.T) {
+	calls := 0
+	transport := &Transport{
+		Base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if req.Body != nil {
+				req.Body.Close()
+			}
+			return nil, io.ErrUnexpectedEOF
+		}),
+		Config: retry.Config{MaxRetries: 1},
+	}
+	body := io.NopCloser(strings.NewReader("one-shot"))
+	resp, err := transport.Client().Post("http://example.com", "application/json", body)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if calls != 1 || resp != nil || !errors.Is(err, io.ErrUnexpectedEOF) || retry.Retryable(err) {
+		t.Fatalf("calls = %d, response = %v, error = %v; want one call and the original error marked non-retryable", calls, resp, err)
 	}
 }
 
