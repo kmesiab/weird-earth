@@ -1,11 +1,14 @@
-// Package retryhttp provides an http.RoundTripper that retries transient errors
-// (502, 429, 5xx, network timeouts, connection resets) using the retry package.
-// It honors Retry-After on 429 responses. Wrap an existing http.Client's
-// Transport to give every caller automatic backoff-and-retry.
+// Package retryhttp provides an http.RoundTripper that retries transient HTTP
+// and network failures using exponential backoff and Retry-After.
 package retryhttp
 
 import (
+	"context"
+	"io"
 	"net/http"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/kmesiab/weird-earth/internal/retry"
 )
@@ -14,66 +17,154 @@ import (
 type Transport struct {
 	// Base is the underlying RoundTripper. Defaults to http.DefaultTransport when nil.
 	Base http.RoundTripper
-	// Config controls retry behavior. Defaults to retry.DefaultConfig when zero.
+	// Config controls retry behavior. An empty config uses retry.DefaultConfig.
 	Config retry.Config
+	// HostIntervals enforces minimum spacing between requests to named hosts.
+	HostIntervals map[string]time.Duration
+
+	mu   sync.Mutex
+	next map[string]time.Time
 }
 
-// RoundTrip executes a single HTTP transaction, retrying on transient errors.
+// RoundTrip executes an HTTP transaction, retrying transient failures. Request
+// bodies are replayed with GetBody; requests without a replayable body get one
+// attempt, unless their body is empty.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.Base
 	if base == nil {
 		base = http.DefaultTransport
 	}
 	cfg := t.Config
-	if cfg.MaxRetries <= 0 && cfg.BaseDelay == 0 && cfg.MaxDelay == 0 {
+	if cfg == (retry.Config{}) {
 		cfg = retry.DefaultConfig()
 	}
+	bodyCanReplay := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	if !bodyCanReplay {
+		cfg.MaxRetries = 0
+	}
+	attempts := 0
+	var nextBody io.ReadCloser
+	defer func() {
+		if nextBody != nil {
+			_ = nextBody.Close()
+		}
+	}()
 	var lastResp *http.Response
 	err := retry.Do(req.Context(), cfg, func() error {
-		resp, err := base.RoundTrip(req)
-		lastResp = resp
-		if err != nil {
+		if err := t.waitForHost(req.Context(), req.URL.Hostname()); err != nil {
 			return err
 		}
-		if isRetriableStatus(resp.StatusCode) {
-			resp.Body.Close()
-			return &retryableStatus{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After")}
+		attemptReq := req
+		if attempts > 0 && req.Body != nil && req.Body != http.NoBody {
+			attemptReq = req.Clone(req.Context())
+			attemptReq.Body = nextBody
+			nextBody = nil
 		}
-		return nil
+		attempts++
+		resp, err := base.RoundTrip(attemptReq)
+		lastResp = resp
+		if err != nil {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+				lastResp = nil
+			}
+			if attempts <= cfg.MaxRetries && bodyCanReplay && req.Body != nil && req.Body != http.NoBody && retry.Retryable(err) {
+				nextBody, err = req.GetBody()
+				if err != nil {
+					return &retry.ExhaustedError{Err: err}
+				}
+			}
+			return err
+		}
+		if !isRetriableStatus(resp.StatusCode) {
+			return nil
+		}
+		if attempts > cfg.MaxRetries || !bodyCanReplay {
+			markExhausted(resp, req)
+			return nil
+		}
+		if req.Body != nil && req.Body != http.NoBody {
+			var err error
+			nextBody, err = req.GetBody()
+			if err != nil {
+				markExhausted(resp, req)
+				return nil
+			}
+		}
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return &retryableStatus{status: resp.StatusCode, retryAfter: resp.Header.Get("Retry-After")}
 	})
 	if err != nil {
-		return lastResp, err
+		return nil, err
 	}
 	return lastResp, nil
 }
 
-// retryableStatus is a retriable error carrying a status code and Retry-After.
+type exhaustedKey struct{}
+
+func markExhausted(resp *http.Response, req *http.Request) {
+	if resp.Request == nil {
+		resp.Request = req
+	}
+	resp.Request = resp.Request.WithContext(context.WithValue(resp.Request.Context(), exhaustedKey{}, true))
+}
+
+// Exhausted reports whether resp is a transient final response after this
+// transport used its retry budget or could not replay the request body.
+func Exhausted(resp *http.Response) bool {
+	return resp != nil && resp.Request != nil && resp.Request.Context().Value(exhaustedKey{}) == true
+}
+
+func (t *Transport) waitForHost(ctx context.Context, host string) error {
+	host = strings.ToLower(host)
+	interval := t.HostIntervals[host]
+	if interval <= 0 {
+		return nil
+	}
+	t.mu.Lock()
+	if t.next == nil {
+		t.next = make(map[string]time.Time)
+	}
+	now := time.Now()
+	start := t.next[host]
+	if start.Before(now) {
+		start = now
+	}
+	t.next[host] = start.Add(interval)
+	t.mu.Unlock()
+	if wait := time.Until(start); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return nil
+}
+
 type retryableStatus struct {
 	status     int
 	retryAfter string
 }
 
-func (e *retryableStatus) Error() string {
-	return http.StatusText(e.status)
-}
-
-func (e *retryableStatus) Retryable() bool { return true }
-
+func (e *retryableStatus) Error() string      { return http.StatusText(e.status) }
+func (e *retryableStatus) Retryable() bool    { return true }
 func (e *retryableStatus) RetryAfter() string { return e.retryAfter }
 
 func isRetriableStatus(status int) bool {
-	return status == http.StatusTooManyRequests ||
-		status == http.StatusBadGateway ||
-		status == http.StatusServiceUnavailable ||
-		status == http.StatusGatewayTimeout ||
+	return status == http.StatusRequestTimeout ||
+		status == http.StatusTooManyRequests ||
 		(status >= 500 && status <= 599)
 }
 
-// Client returns an *http.Client using t as its Transport. The client's Timeout
-// is left to the caller to set.
+// Client returns an *http.Client using t as its Transport. Set Timeout on the
+// returned client when needed.
 func (t *Transport) Client() *http.Client {
 	return &http.Client{Transport: t}
 }
 
-// Compile-time interface check.
 var _ http.RoundTripper = (*Transport)(nil)

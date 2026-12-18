@@ -7,9 +7,12 @@ package retry
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -17,16 +20,17 @@ import (
 // 500ms and capping at 30s.
 func DefaultConfig() Config {
 	return Config{
-		MaxRetries: 4,
+		MaxRetries: 3,
 		BaseDelay:  500 * time.Millisecond,
 		MaxDelay:   30 * time.Second,
 	}
 }
 
-// Config controls retry behavior. Zero values are filled in by Do via DefaultConfig.
+// Config controls retry behavior. An entirely zero config uses DefaultConfig;
+// MaxRetries can be set to zero to disable retries.
 type Config struct {
 	// MaxRetries is the maximum number of retry attempts after the first try.
-	// Total attempts = MaxRetries + 1. Default 4.
+	// Total attempts = MaxRetries + 1. Default 4 total attempts.
 	MaxRetries int
 	// BaseDelay is the initial backoff, doubled on each subsequent retry.
 	// Default 500ms.
@@ -45,19 +49,19 @@ func Backoff(attempt int, cfg Config) time.Duration {
 	if cfg.MaxDelay <= 0 {
 		cfg.MaxDelay = 30 * time.Second
 	}
-	delay := cfg.BaseDelay
+	delay := min(cfg.BaseDelay, cfg.MaxDelay)
 	for i := 1; i < attempt; i++ {
-		delay *= 2
-		if delay > cfg.MaxDelay {
+		if delay > cfg.MaxDelay/2 {
 			delay = cfg.MaxDelay
 			break
 		}
+		delay *= 2
 	}
 	return delay
 }
 
-// retriable reports whether err is a transient error that may succeed on retry.
-func retriable(err error) bool {
+// Retryable reports whether err is a transient error that may succeed on retry.
+func Retryable(err error) bool {
 	if err == nil {
 		return false
 	}
@@ -65,8 +69,23 @@ func retriable(err error) bool {
 	if errors.As(err, &status) {
 		return status.Retryable()
 	}
-	return false
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout() ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE)
 }
+
+// ExhaustedError wraps a transient error after the configured retry budget is
+// used. It is deliberately non-retriable so an outer retry layer won't multiply
+// the number of HTTP attempts.
+type ExhaustedError struct{ Err error }
+
+func (e *ExhaustedError) Error() string   { return e.Err.Error() }
+func (e *ExhaustedError) Unwrap() error   { return e.Err }
+func (e *ExhaustedError) Retryable() bool { return false }
 
 // retryAfter extracts a wait duration from an error exposing RetryAfter() string.
 // Returns 0 if none is parseable.
@@ -94,8 +113,11 @@ func retryAfter(err error) time.Duration {
 // not retriable, or MaxRetries attempts are exhausted. It returns the last error.
 // Retry-After is honored when the error carries one.
 func Do(ctx context.Context, cfg Config, call func() error) error {
-	if cfg.MaxRetries <= 0 {
-		cfg.MaxRetries = 4
+	if cfg == (Config{}) {
+		cfg = DefaultConfig()
+	}
+	if cfg.MaxRetries < 0 {
+		cfg.MaxRetries = 0
 	}
 	var lastErr error
 	for attempt := 0; attempt <= cfg.MaxRetries; attempt++ {
@@ -112,6 +134,9 @@ func Do(ctx context.Context, cfg Config, call func() error) error {
 			case <-timer.C:
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		lastErr = call()
 		if lastErr == nil {
 			return nil
@@ -119,8 +144,11 @@ func Do(ctx context.Context, cfg Config, call func() error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !retriable(lastErr) || attempt == cfg.MaxRetries {
+		if !Retryable(lastErr) {
 			return lastErr
+		}
+		if attempt == cfg.MaxRetries {
+			return &ExhaustedError{Err: lastErr}
 		}
 	}
 	return lastErr

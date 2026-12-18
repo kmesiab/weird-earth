@@ -228,7 +228,7 @@ func (h *Harness) capture(ctx context.Context, cam *Camera) (*memory.Scene, []by
 		Note: h.pendingNote, EmbedModel: h.Emb.Name(), Perceiver: h.Vis.Name()}
 	h.pendingNote = ""
 	sc.EmbedText = memory.EmbedTextFor(sc)
-	vec, err := h.Emb.Embed(ctx, sc.EmbedText)
+	vec, err := h.Embed(ctx, sc.EmbedText)
 	if err != nil {
 		return nil, nil, n, fmt.Errorf("embed: %w", err)
 	}
@@ -396,7 +396,9 @@ func (h *Harness) RememberPending(note string) {
 	h.pendingNote = strings.TrimSpace(h.pendingNote + "\n" + note)
 }
 func (h *Harness) Embed(ctx context.Context, text string) ([]float32, error) {
-	return h.Emb.Embed(ctx, text)
+	return retryTransient(ctx, h, "embedding", func() ([]float32, error) {
+		return h.Emb.Embed(ctx, text)
+	})
 }
 func (h *Harness) SaveNote(ctx context.Context, sc *memory.Scene, vec []float32) error {
 	if err := h.Mem.SetNote(sc.ID, sc.Note, sc.EmbedText, vec); err != nil {

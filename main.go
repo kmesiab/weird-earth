@@ -85,10 +85,10 @@ func run(ctx context.Context, argv []string) error {
 	if mapsKey == "" {
 		return errors.New("GOOGLE_MAPS_API_KEY is required (Street View Static API + Map Tiles API + Geocoding API enabled)")
 	}
-	httpc := &http.Client{
-		Transport: &retryhttp.Transport{},
-		Timeout:   20 * time.Second,
-	}
+	retryTransport := &retryhttp.Transport{HostIntervals: map[string]time.Duration{
+		"nominatim.openstreetmap.org": time.Second,
+	}}
+	httpc := &http.Client{Transport: retryTransport, Timeout: 20 * time.Second}
 	geo := geocode.Fallback{geocode.Google{Key: mapsKey, HTTP: httpc}, geocode.Nominatim{UserAgent: "weird-earth/0.1", HTTP: httpc}}
 	sv := streetview.New(mapsKey, httpc)
 
@@ -97,7 +97,7 @@ func run(ctx context.Context, argv []string) error {
 		return errors.New("OPENROUTER_API_KEY is required (vision, embeddings and the -driver llm model)")
 	}
 	or := llm.NewOpenRouter(orKey)
-	or.HTTP = httpc // share the same smart client (retry+backoff) for chat/embeddings
+	or.HTTP.Transport = retryTransport
 	var vis loop.Vision = &vision.LLMPerceiver{C: or, Model: *visionModel, MaxTokens: *visionMaxTokens}
 	var emb loop.Embedder = vision.LLMEmbedder{C: or, Model: *embedModel, D: *embedDim}
 
