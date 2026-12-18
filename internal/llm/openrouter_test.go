@@ -9,6 +9,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/kmesiab/weird-earth/internal/retry"
+	"github.com/kmesiab/weird-earth/internal/retryhttp"
 )
 
 func TestOpenRouter_RequestJSON(t *testing.T) {
@@ -114,6 +118,30 @@ func TestOpenRouter_HTTPErrorForChatAndStream(t *testing.T) {
 				t.Fatalf("HTTP error lost provider details: %+v", got)
 			}
 		})
+	}
+}
+
+func TestOpenRouterExhaustedRetriesPreserveHTTPError(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusBadGateway)
+		io.WriteString(w, "upstream unavailable")
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{
+		BaseURL: srv.URL,
+		HTTP: &http.Client{Transport: &retryhttp.Transport{
+			Config: retry.Config{MaxRetries: 2, BaseDelay: time.Millisecond, MaxDelay: time.Second},
+		}},
+	}
+	_, err := c.Chat(t.Context(), ChatRequest{Model: "test"})
+	var got *HTTPError
+	if !errors.As(err, &got) {
+		t.Fatalf("error = %v; want HTTPError", err)
+	}
+	if calls != 3 || got.StatusCode != http.StatusBadGateway || got.Body != "upstream unavailable" || !got.RetryExhausted || Retryable(err) {
+		t.Fatalf("calls=%d error=%+v retryable=%t; want final 502 preserved and not retried by outer layer", calls, got, Retryable(err))
 	}
 }
 

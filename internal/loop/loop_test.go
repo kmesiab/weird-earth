@@ -18,6 +18,9 @@ import (
 	"github.com/kmesiab/weird-earth/internal/llm"
 	"github.com/kmesiab/weird-earth/internal/memory"
 	"github.com/kmesiab/weird-earth/internal/novelty"
+	"github.com/kmesiab/weird-earth/internal/retry"
+	"github.com/kmesiab/weird-earth/internal/retryhttp"
+	"github.com/kmesiab/weird-earth/internal/vision"
 )
 
 // apis are the mocked external endpoints behind one test harness. The harness itself
@@ -395,6 +398,20 @@ func TestPictureStopsAfterTransientRetryLimit(t *testing.T) {
 	}
 	if h.fatalErr == nil {
 		t.Fatal("exhausted vision retries did not stop the run")
+	}
+}
+
+func TestPictureDoesNotMultiplyHTTPRetryBudget(t *testing.T) {
+	h, a := newHarness(t)
+	h.Step(context.Background(), SearchAddress, map[string]string{"query": "Shibuya"})
+	perceiver := h.Vis.(*vision.LLMPerceiver)
+	perceiver.C.HTTP.Transport = &retryhttp.Transport{Config: retry.Config{
+		MaxRetries: 1, BaseDelay: time.Millisecond, MaxDelay: time.Second,
+	}}
+	a.vision.FailAlways(apimock.Failure{Status: http.StatusBadGateway, Body: "temporary upstream failure"})
+	obs := h.Step(context.Background(), TakePicture, nil)
+	if n := a.vision.Calls(apimock.ChatPath); n != 2 || !strings.HasPrefix(obs.Text, "ERROR: unable to see current scene:") {
+		t.Fatalf("picture after exhausted transport retries = %q; vision calls = %d, want exactly 2", obs.Text, n)
 	}
 }
 

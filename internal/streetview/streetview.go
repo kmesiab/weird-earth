@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kmesiab/weird-earth/internal/retryhttp"
 )
 
 // Default endpoint roots. Client.MapsBaseURL and Client.TilesBaseURL override them.
@@ -79,16 +81,18 @@ func (c *Client) tilesURL(path string) string {
 
 // reply is a fully-read HTTP response.
 type reply struct {
-	status     int
-	ctype      string
-	body       []byte
-	retryAfter string
+	status         int
+	ctype          string
+	body           []byte
+	retryAfter     string
+	retryExhausted bool
 }
 
 type HTTPError struct {
 	StatusCode       int
 	Body             string
 	RetryAfterHeader string
+	RetryExhausted   bool
 }
 
 func (e *HTTPError) Error() string {
@@ -96,7 +100,7 @@ func (e *HTTPError) Error() string {
 }
 
 func (e *HTTPError) Retryable() bool {
-	return e.StatusCode == http.StatusRequestTimeout || e.StatusCode == http.StatusTooManyRequests || e.StatusCode >= 500 && e.StatusCode <= 599
+	return !e.RetryExhausted && (e.StatusCode == http.StatusRequestTimeout || e.StatusCode == http.StatusTooManyRequests || e.StatusCode >= 500 && e.StatusCode <= 599)
 }
 
 func (e *HTTPError) RetryAfter() string { return e.RetryAfterHeader }
@@ -119,7 +123,7 @@ func (c *Client) get(ctx context.Context, base string, q url.Values) (reply, err
 	if err != nil {
 		return reply{}, c.redactKey(err)
 	}
-	return reply{resp.StatusCode, resp.Header.Get("Content-Type"), body, resp.Header.Get("Retry-After")}, nil
+	return reply{resp.StatusCode, resp.Header.Get("Content-Type"), body, resp.Header.Get("Retry-After"), retryhttp.Exhausted(resp)}, nil
 }
 
 // redactedError hides the API key in an error message while keeping the cause
@@ -188,7 +192,7 @@ func (c *Client) Image(ctx context.Context, panoID string, heading, pitch, fov f
 		return nil, err
 	}
 	if r.status != http.StatusOK || !strings.HasPrefix(r.ctype, "image/") {
-		return nil, &HTTPError{StatusCode: r.status, Body: string(r.body), RetryAfterHeader: r.retryAfter}
+		return nil, &HTTPError{StatusCode: r.status, Body: string(r.body), RetryAfterHeader: r.retryAfter, RetryExhausted: r.retryExhausted}
 	}
 	return r.body, nil
 }
