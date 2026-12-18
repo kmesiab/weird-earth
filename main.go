@@ -65,6 +65,7 @@ func run(ctx context.Context, argv []string) error {
 	embedModel := fl.String("embed-model", "openai/text-embedding-3-small", "OpenRouter embedding model")
 	embedDim := fl.Int("embed-dim", 1536, "embedding dimension")
 	driverModel := fl.String("driver-model", "nvidia/nemotron-3.5-super-vl:free", "OpenRouter tool-calling model for -driver llm")
+	tier := fl.String("model-tier", os.Getenv("WEIRD_MODEL_TIER"), "model tier: free, cheap, mid, or top (defaults -driver-model/-vision-model; explicit flags win)")
 	addr := fl.String("http", ":8099", "dashboard listen address (empty to disable)")
 	hold := fl.Duration("hold", 0, "keep the dashboard up this long after the session ends")
 	cfg := loop.DefaultConfig()
@@ -72,6 +73,15 @@ func run(ctx context.Context, argv []string) error {
 	fl.Float64Var(&cfg.PitchStep, "pitch-step", cfg.PitchStep, "degrees per pan")
 	fl.Float64Var(&cfg.FOVStep, "fov-step", cfg.FOVStep, "degrees per zoom")
 	_ = fl.Parse(argv)
+	set := map[string]bool{}
+	fl.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	var err error
+	if *driverModel, *visionModel, err = resolveTier(*tier, *driverModel, *visionModel, set["driver-model"], set["vision-model"]); err != nil {
+		return err
+	}
+	if *tier = strings.ToLower(strings.TrimSpace(*tier)); *tier == "" {
+		*tier = "default"
+	}
 	seedVal := *seed
 	if seedVal == "" {
 		seedVal = randomSeed()
@@ -120,7 +130,7 @@ func run(ctx context.Context, argv []string) error {
 	h := &loop.Harness{Cfg: cfg, SV: sv, Geo: geo, Vis: vis, Emb: emb, Ctx: geoctx.New(), Mem: mem, Bus: bus,
 		Logf: log.Printf}
 	h.Init()
-	log.Printf("session %d · mode=%s · vision=%s · embed=%s · sqlite-vec %s", mem.SessionID, *mode, vis.Name(), emb.Name(), mem.VecVersion())
+	log.Printf("session %d · mode=%s · tier=%s · driver=%s · vision=%s · embed=%s · sqlite-vec %s", mem.SessionID, *mode, *tier, *driverModel, vis.Name(), emb.Name(), mem.VecVersion())
 	bus.Publish(events.KindStats, mem.Stats())
 	bus.Publish(events.KindHistory, mem.History(200))
 

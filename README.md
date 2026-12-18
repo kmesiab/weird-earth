@@ -112,10 +112,11 @@ Set these in `.env`:
 | `OPENROUTER_API_KEY` | OpenRouter key for vision, embeddings, and the LLM driver (required) |
 | `WEIRD_TURNS` | Max moves per session before the session ends (default 20) |
 | `WEIRD_TURN_PAUSE` | Pause after each final public field note so it's readable on the dashboard (e.g. `2s`). Empty = no pause. |
+| `WEIRD_MODEL_TIER` | Model tier: `free`, `cheap`, `mid`, or `top` (see Model tiers). Empty = built-in defaults. A shell value at `docker compose up` time overrides `.env`. |
 
 The session starts at a random location by default. Override with `-seed "<place>"` (e.g. `docker compose up --build` passes no seed; run the binary directly with `-seed`).
 
-Flags: `-turn-step -pitch-step -fov-step -vision-model -vision-max-tokens -embed-model -driver-model -db -data -seed -hold`.
+Flags: `-turn-step -pitch-step -fov-step -vision-model -vision-max-tokens -embed-model -driver-model -model-tier -db -data -seed -hold`.
 
 `-hold` keeps the dashboard listening after the exploration loop returns. On a loop error the process logs `session ended with error`, leaves the dashboard up for the whole hold window so the failed run can be inspected, then exits with that error. A clean session logs the anchor count and memory stats, holds the same way, and exits 0. The default is `-hold 0`: the process returns immediately and the dashboard comes down with it. An interrupt during the hold ends the wait early. Docker passes `-hold 8760h`.
 
@@ -146,9 +147,28 @@ The dashboard is then at http://localhost:8099/dashboard. `-hold 8760h` applies 
 
 A small always-on host is an AWS Lightsail 2 GB bundle (`small_3_0`: 2 vCPU / 2 GB, about $12/month), Ubuntu, in `us-west-2`. Clone `main` on the instance, copy `.env.example` to `.env`, and run `docker compose up -d`. Open the instance firewall for TCP 8099. The dashboard is then at `http://<public-ip>:8099/dashboard`, with no tunnel.
 
+## Model tiers
+
+Pick a tier at Docker startup — the shell value wins over `.env`:
+
+```bash
+WEIRD_MODEL_TIER=cheap docker compose up --build   # or set it in .env
+```
+
+Equivalently `-model-tier cheap` (or `WEIRD_MODEL_TIER`) on the binary. A tier only sets the `-driver-model` / `-vision-model` defaults; an explicit flag still wins, and with no tier the built-in defaults below are unchanged. Unknown tiers fail at startup. Embeddings never change tier: `-embed-model` stays `openai/text-embedding-3-small` (1536-d is pinned in the existing database, so swapping it would orphan stored vectors).
+
+Selection, checked against OpenRouter's live model list (`GET openrouter.ai/api/v1/models`) on 2026-12-18. Every pick accepts image input, returns text, supports tool calling (driver) and `response_format` JSON (vision), and allows `reasoning:{enabled:false}` — both calls disable reasoning, and OpenRouter returns 400 for mandatory-reasoning models (e.g. Claude Fable 5.2, Gemini 4 Neon), so those flagships are excluded despite higher general benchmarks. Prices are $ per 1M input/output tokens; "intel" is OpenRouter's Artificial Analysis intelligence index where published.
+
+| Tier | Driver (tools + narration) | Vision (scene JSON) | Price (in/out) | Why |
+|---|---|---|---|---|
+| `free` | `nvidia/nemotron-3.5-super-vl:free` | same | $0 / $0 | Highest-rated free model meeting all constraints (intel 14; the only other free qualifiers, Gemma 4 free, score 4). 1M context, built for long-running visual agents. Mind the free cap: 20 req/min, 50/day (1,000/day after $10 lifetime credits) — a 20-turn session uses ~40 free calls. |
+| `cheap` | `deepseek/deepseek-v4.1-flash-1214` | `qwen/qwen3.8-flash` | $0.034/$0.55 · $0.15/$0.47 | DeepSeek Flash: intel 41 at flash prices, strong tool calling. Qwen3.8 Flash succeeds the previous default `qwen3.7-flash` for vision: visual understanding and multilingual sign-reading at $0.15/$0.47. |
+| `mid` | `openai/gpt-6.1-terra` | `qwen/qwen4-max` | $1.00/$5.00 · $1.425/$4.27 | Terra: intel 51 — the highest of any reasoning-optional model — and strong at screenshot/image understanding. Qwen4 Max is Qwen's flagship vision-language model (1M context) for the detailed scene pass. |
+| `top` | `anthropic/claude-opus-5` | same | $5.00/$25.00 | Anthropic's flagship for long-horizon agentic work and visual analysis; best prose quality for field notes and observations among reasoning-optional models. |
+
 ## API cost
 
-Driver (public field-note narration + tool selection) defaults to OpenRouter's free `nvidia/nemotron-3.5-super-vl:free`; scene vision (`take_picture`) defaults to `qwen/qwen3.7-flash`. Both are independently configurable with `-driver-model` and `-vision-model`. Select a vision model that accepts image input and JSON output. Vision requests disable hidden reasoning and allow up to 4096 response tokens by default; override the budget with `-vision-max-tokens` for models that need more. Empty model responses include finish reason and token usage to help diagnose incompatible models or exhausted budgets. The driver's concise public field-note narration streams to the dashboard before each tool action; private provider reasoning is not shown or stored in new session records. Embeddings use `-embed-model` (default `openai/text-embedding-3-small`). Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
+With no tier, the driver defaults to `nvidia/nemotron-3.5-super-vl:free` and scene vision to `qwen/qwen3.7-flash`. Both are independently configurable with `-driver-model` and `-vision-model`. Select a vision model that accepts image input and JSON output. Vision requests disable hidden reasoning and allow up to 4096 response tokens by default; override the budget with `-vision-max-tokens` for models that need more. Empty model responses include finish reason and token usage to help diagnose incompatible models or exhausted budgets. The driver's concise public field-note narration streams to the dashboard before each tool action; private provider reasoning is not shown or stored in new session records. Embeddings use `-embed-model` (default `openai/text-embedding-3-small`). Google Maps usage (Street View Static and Geocoding) is inside the free monthly tier: $0.00 to date. List price once that tier is exceeded: Street View Static about $7 / 1000 requests, Geocoding about $5 / 1000.
 
 ## Terms
 
