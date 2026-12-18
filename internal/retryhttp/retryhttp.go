@@ -49,8 +49,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // retryableStatus is a retriable error carrying a status code and Retry-After.
 type retryableStatus struct {
-	status      int
-	retryAfter  string
+	status     int
+	retryAfter string
 }
 
 func (e *retryableStatus) Error() string {
