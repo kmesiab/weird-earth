@@ -4,9 +4,10 @@
 
 - Keep the compact sticky header and existing Live/Journey/Summary navigation.
 - On Live, use a scene-first grid: a dominant 16:9-ish Street View stage plus a narrow (280–320 CSS px) information rail. At this viewport the real landscape frame should fill the stage without black side-bars or meaningful crop.
-- The right rail starts with public “Field note” narration and current action; continue with compact location/pose and verified scene/novelty facts. Put verbose details and memory in collapsed sections.
-- Keep a small floating route-map window over the lower-left stage by default on desktop, with an explicit “Map” toggle in the scene controls. Target roughly 300×210 CSS px. It must stay inside the photo frame, preserve visible attribution/controls, and not obscure the scene center or field-note rail.
-- Place a shallow, horizontally scrollable filmstrip along the stage bottom. It contains only captured frames from this session, each with a turn label; the selected turn has a clear state, and a live edge/Return to Live is always available. It must not invent thumbnails for old database-only notes.
+- Place the public “Field note” as a caption over the lower edge of the panorama, with its action, pause control, and note-to-capture label inside the caption. Keep it centered, readable against variable imagery, and distinct from the image source/copyright.
+- The right rail contains compact current location/pose and verified scene/novelty facts. Put verbose details and memory in collapsed sections; do not repeat the field-note bubble there.
+- Keep a small floating route-map window in the upper-left stage by default on desktop, with an explicit “Map” toggle in the scene controls. Target roughly 300×210 CSS px. It must stay inside the photo frame, preserve visible attribution/controls, and never overlap the bottom caption.
+- Place a shallow, horizontally scrollable filmstrip below the image stage. It contains only captured frames from this session, each with a turn label; the selected turn has a clear state, and a live edge/Return to Live is always available. It must not invent thumbnails for old database-only notes.
 - A compact “Thinking” typing status may appear with the last public note while a new public note is being generated. Three decorative dots only; never expose private reasoning. Respect reduced motion.
 
 ## Mobile/narrow viewport (390×844 and 200% zoom)
