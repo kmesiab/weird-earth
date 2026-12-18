@@ -28,6 +28,24 @@
           <img id="frame" alt="Current Google Street View panorama">
           <div id="frame-empty" class="dim">Waiting for the first picture…</div>
           <span class="image-source-label">Google Street View · Explorer view</span>
+          <section class="frame-caption" aria-labelledby="field-note-heading">
+            <div class="caption-heading">
+              <div>
+                <span class="caption-label">Field note</span>
+                <h2 id="field-note-heading" class="visually-hidden">Field note</h2>
+                <div class="caption-meta">
+                  <span id="live-action" class="dim small">Last action: waiting for the explorer</span>
+                  <span id="live-note-meta" class="note-meta mono dim small">Field note: waiting</span>
+                </div>
+              </div>
+              <button id="narration-pause" class="iconbtn" type="button" aria-label="Pause or resume narration" aria-pressed="false">Pause</button>
+            </div>
+            <div id="narration-thinking" class="thinking-bubble" role="status" aria-live="polite" hidden>
+              <span class="thinking-label">Thinking</span>
+              <span class="thinking-dots" aria-hidden="true">•••</span>
+            </div>
+            <p id="narration-text" aria-live="polite">Waiting for a field note…</p>
+          </section>
           <div id="map-window" class="map-window">
             <section id="p-map" class="map-panel" aria-labelledby="map-heading">
               <h2 id="map-heading">Walking route</h2>
@@ -51,20 +69,6 @@
         </section>
       </section>
       <aside class="live-rail" aria-label="Live field notes and telemetry">
-        <section class="rail-card field-note-card" aria-labelledby="field-note-heading">
-          <div class="rail-kicker">Live narration</div>
-          <h2 id="field-note-heading">Field note</h2>
-          <div class="narration-controls">
-            <span id="live-action" class="dim small">Last action: waiting for the explorer</span>
-            <button id="narration-pause" class="iconbtn" type="button" aria-label="Pause or resume narration" aria-pressed="false">Pause</button>
-          </div>
-          <div id="live-note-meta" class="note-meta mono dim small">Field note: waiting</div>
-          <div id="narration-thinking" class="thinking-bubble" role="status" aria-live="polite" hidden>
-            <span class="thinking-label">Thinking</span>
-            <span class="thinking-dots" aria-hidden="true">•••</span>
-          </div>
-          <p id="narration-text" aria-live="polite">Waiting for a field note…</p>
-        </section>
         <section class="rail-card telemetry-card" aria-labelledby="telemetry-heading">
           <div class="rail-kicker">Verified camera data</div>
           <h2 id="telemetry-heading">Current camera position</h2>

@@ -68,9 +68,17 @@ main { width: min(100%, 1800px); margin: auto; padding: 16px 20px 24px; }
 }
 #frame { position: absolute; inset: 0; display: none; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; }
 #frame-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; color: var(--dim); font-size: 13px; text-align: center; user-select: none; }
-.image-source-label { position: absolute; top: 12px; left: 14px; padding: 3px 8px; border: 1px solid rgba(190, 220, 232, .18); border-radius: 4px; background: rgba(5, 11, 16, .72); color: #d1e0e7; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; pointer-events: none; }
+.image-source-label { position: absolute; z-index: 1; top: 12px; right: 14px; padding: 3px 8px; border: 1px solid rgba(190, 220, 232, .18); border-radius: 4px; background: rgba(5, 11, 16, .78); color: #d1e0e7; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; pointer-events: none; }
+.frame-caption { position: absolute; z-index: 1; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(760px, calc(100% - 32px)); max-height: 46%; overflow: auto; padding: 12px 16px 13px; border: 1px solid rgba(190, 220, 232, .24); border-radius: 8px; background: linear-gradient(180deg, rgba(6, 12, 17, .82), rgba(6, 12, 17, .94)); box-shadow: 0 8px 28px rgba(0, 0, 0, .34); backdrop-filter: blur(5px); }
+.caption-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.caption-label { display: block; margin-bottom: 4px; color: var(--acc); font-size: 10px; letter-spacing: .15em; text-transform: uppercase; }
+.caption-meta { display: flex; flex-wrap: wrap; column-gap: 12px; row-gap: 2px; align-items: center; }
+.note-meta { margin: 0; font-size: 10px; }
+#live-action { min-width: 0; overflow-wrap: anywhere; }
+#narration-pause { flex: 0 0 auto; min-height: 30px; padding: 4px 9px; }
+#narration-text { max-height: 5.5em; overflow: auto; margin: 7px 0 0; color: #f1f5f7; font-size: 15px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; text-shadow: 0 1px 2px #000; }
 
-.map-window { position: absolute; z-index: 2; left: 14px; bottom: 14px; width: min(300px, 39%); padding: 8px; border: 1px solid rgba(128, 173, 193, .46); border-radius: 8px; background: rgba(8, 14, 20, .94); box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
+.map-window { position: absolute; z-index: 2; left: 14px; top: 14px; width: min(300px, 39%); padding: 8px; border: 1px solid rgba(128, 173, 193, .46); border-radius: 8px; background: rgba(8, 14, 20, .94); box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
 .map-panel { min-width: 0; }
 .map-panel h2 { margin: 0 0 6px 3px; color: #c9dce5; font-size: 10px; letter-spacing: .9px; }
 #map { width: 100%; height: 122px; border-radius: 4px; background: #0b1118; overflow: hidden; }
@@ -97,12 +105,7 @@ main { width: min(100%, 1800px); margin: auto; padding: 16px 20px 24px; }
 .live-rail { display: grid; gap: 12px; min-width: 0; }
 .rail-card { min-width: 0; padding: 15px; border: 1px solid var(--line); border-radius: 9px; background: linear-gradient(155deg, rgba(20, 31, 42, .96), rgba(13, 20, 27, .98)); }
 .rail-kicker { margin-bottom: 4px; color: var(--dim); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
-.field-note-card h2, .telemetry-card h2 { margin-bottom: 10px; }
-.narration-controls { display: flex; align-items: center; gap: 9px; }
-#live-action { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.note-meta { margin-top: 8px; font-size: 10px; }
-#narration-pause { flex: 0 0 auto; min-height: 30px; padding: 4px 9px; }
-#narration-text { max-height: min(38vh, 300px); overflow: auto; margin: 13px 0 0; color: #e0e8ed; font-size: 15px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; }
+.telemetry-card h2 { margin-bottom: 10px; }
 #narration-thinking[hidden] { display: none; }
 .thinking-bubble { display: flex; align-items: center; gap: 7px; width: max-content; max-width: 100%; margin-top: 12px; padding: 6px 9px; border: 1px solid #33434f; border-radius: 7px; background: #101a23; }
 .thinking-label { color: var(--dim); font-size: 12px; }
@@ -176,7 +179,7 @@ a { color: var(--acc); }
 @media (max-width: 900px) {
   main { padding: 14px; }
   .main-stage { grid-template-columns: minmax(0, 1fr) minmax(250px, 290px); gap: 14px; }
-  .map-window { left: 10px; bottom: 10px; width: min(260px, 42%); }
+  .map-window { left: 10px; top: 10px; width: min(260px, 42%); }
   #map { height: 112px; }
   .rail-card { padding: 13px; }
 }
@@ -185,8 +188,9 @@ a { color: var(--acc); }
   .scene-column { order: 0; }
   .live-rail { order: 1; grid-template-columns: minmax(0, 1fr); }
   .pano-frame { width: 100%; }
-  .map-window { left: 9px; bottom: 9px; width: min(240px, 48%); padding: 6px; }
+  .map-window { left: 9px; top: 9px; width: min(240px, 48%); padding: 6px; }
   #map { height: clamp(92px, 30vw, 132px); }
+  .frame-caption { max-height: 52%; }
   #walk-steps { max-height: 42px; }
   .map-panel h2 { font-size: 9px; margin-bottom: 4px; }
   .frame-strip-section { margin-top: 10px; }
@@ -201,8 +205,8 @@ a { color: var(--acc); }
   .pane-head { display: block; }
   .small-input { width: 100%; margin-top: 10px; }
   .timeline.full { max-height: none; }
-  .image-source-label { top: 8px; left: 8px; font-size: 8px; }
-  .map-window { left: 7px; bottom: 7px; width: min(190px, 58%); padding: 5px; }
+  .image-source-label { top: 8px; right: 8px; font-size: 8px; }
+  .map-window { left: 7px; top: 7px; width: min(190px, 58%); padding: 5px; }
   .map-window { display: none; }
   #map { height: clamp(82px, 27vw, 105px); }
   #walk-steps { max-height: 34px; }
@@ -210,14 +214,17 @@ a { color: var(--acc); }
   .view-actions { gap: 6px; }
   .iconbtn { min-height: 38px; }
   .rail-card { padding: 14px; }
-  #narration-text { max-height: none; }
+  .frame-caption { left: 8px; right: 8px; bottom: 8px; transform: none; width: auto; max-height: 50%; padding: 9px 10px; }
+  #narration-text { max-height: 4.5em; font-size: 13px; line-height: 1.4; }
 }
 @media (max-width: 400px) {
-  #map { height: clamp(56px, 32vw, 90px); }
+  #map { height: clamp(40px, 14vw, 54px); }
   #walk-steps { display: none; }
 }
 @media (max-width: 220px) {
   .tabs { gap: 3px; }
   .tab { min-width: 0; padding: 6px 4px; font-size: 11px; }
   .map-window { width: calc(100% - 14px); }
+  .frame-caption { left: 5px; right: 5px; bottom: 5px; padding: 6px 7px; }
+  #narration-text { max-height: 3.5em; font-size: 12px; }
 }
