@@ -1,36 +1,41 @@
-# Panorama Explorer UX — agent work plan
+# Panorama Explorer Console — agent work plan
 
-This directory is the source of truth for the panorama-first dashboard redesign. Read `product.md`, `layout.md`, and `narration-and-privacy.md` before changing code. Read `walking-map.md` for the route behavior.
+This is the task source of truth for the cinematic Street View console. Read `product.md`, `layout.md`, `narration-and-privacy.md`, and `walking-map.md` before implementation. Each work item below has a bounded file set; do not edit another agent's files.
 
-## Product intent
+## Product direction
 
-Make the current Street View panorama the unmistakable focal point. Show the explorer's public field-note narration as brief, sequential bubbles over the pano, and keep a compact map visible to explain where the explorer has walked.
+Adapt God's Eye View's immersive, instrument-panel feel to Weird Earth's actual product: a real Street View scene is the explorer's visual field. The panorama is the hero. A compact field-note/telemetry rail explains the live action. The route map is a floating window with an explicit, accessible toggle. A real-frame filmstrip lets viewers preview captured moments and return to live.
 
-## Work items
+## Work items and ownership
 
-- `work-items/panorama-shell.md` — own `internal/dashboard/static/index.html` and `style.css` only.
-- `work-items/walking-map.md` — own `internal/dashboard/static/app.js` map/path rendering only; keep the HTML contract in `layout.md`.
-- `work-items/public-narration.md` — own Go event/driver/memory code and related Go tests only; never expose private model reasoning.
+- `work-items/panorama-shell.md` — shell agent owns `internal/dashboard/static/index.html` and `style.css` only.
+- `work-items/live-console-behavior.md` — interaction agent owns `internal/dashboard/static/app.js` only, including floating-map state, frame strip, and live/history synchronization.
+- `work-items/landscape-frame.md` — imagery agent owns `internal/streetview/streetview.go` and directly related request tests only; change Static API frame dimensions to widescreen while preserving dimensions as a configurable client field.
+- `work-items/browser-evidence-report.md` — integration agent owns `docs/ux/panorama-explorer-ux/screenshots/` and the standalone `report.html` only. It records final evidence; it must not substitute demo or fixture output.
+- `product.md`, `layout.md`, and this checklist are owned by the integrating agent.
 
-Each agent must follow its work-item file, avoid editing another work item's files, run relevant tests, and report exact files/checks. The integrating agent owns cross-workstream integration, full checks, browser verification, diff review, and PR creation.
+The integrating agent provisions a fresh Docker Compose project/volume, runs a short real exploration with the user's authorized API credentials, checks the rendered browser DOM, images, console and network, captures desktop/mobile screenshots, runs all required checks, reviews the full diff, and opens the final PR as a draft. Do not introduce a fixture route, demo mode, fake provider, scripted SSE event, or sample content to make the screen look populated. `work-items/public-narration.md` remains the privacy contract/source of truth, but its Go work is not assigned: the existing backend already emits public narration only.
 
 ## Shared rules
 
-1. Preserve the existing Go, embedded-static-asset, vanilla JS, MapLibre, SSE, and accessibility patterns. Do not add dependencies.
-2. Keep the panorama as the primary visual surface at desktop and mobile sizes. The walk map is supporting context, not a competing panel.
-3. Display only concise public field notes (`thought` events) as narration. Never display, persist anew, or send provider chain-of-thought/reasoning to the browser. Do not label public narration “chain of thought.”
-4. Distinguish actual `go_forward` visits from `search_address` jumps: a jump is a new location, not a walked route segment.
-5. Keep the existing Live, Journey, and Summary workflows; selecting an earlier field note must still restore its pano and map position, and Escape must return to live.
-6. No live exploration, paid API calls, persistent app data mutations, secrets, or changes outside assigned scope for implementation/tests.
-7. Verify layout/accessibility at desktop and narrow mobile sizes. Do not claim browser verification without using the repository Playwright workflow and checking DOM, image, console, and failed requests.
+1. Preserve Go, embedded assets, vanilla JS, MapLibre, and existing SSE/event sources; no new frontend dependency.
+2. Keep Street View primary. The map is a movable-looking (static-position) floating overlay with a toggle; no new globe, sensor layers, or map provider.
+3. Render only public `thought` field notes. Never expose or request private model reasoning.
+4. A route line connects walked visits only. `search_address` jumps remain visibly distinct and unconnected.
+5. Existing Live, Journey, and Summary tabs remain functional. The frame strip contains only turns with real captured frames; it must not imply an unavailable past image can be replayed.
+6. Use the real provider-backed Docker application for final browser evidence. The user authorized actual API use during development; keep the real run short (target no more than 3 turns), use a unique Compose project and fresh named volume, and never print, stage, or include `.env`.
+7. Browser evidence must come from the real app and Playwright MCP. Inspect DOM/accessibility, decoded image, console, and network failures—not screenshots alone.
+8. Final report is one self-contained HTML file, with screenshots embedded as data URLs, and a concise verification/limitations table.
 
 ## Acceptance checklist
 
-- [ ] Pano is the primary canvas; its loaded frame remains visible and correctly credited.
-- [ ] Public field note appears as an unobtrusive bubble over the pano as it streams; pause/reading behavior remains usable.
-- [ ] A chat-native “Thinking” loader appears only while a public field note is being generated, then yields to the narration; it exposes no private reasoning text and respects reduced motion.
-- [ ] Small map shows current position, numbered walked steps, route segments, and jump distinction.
-- [ ] The map remains legible and usable on narrow screens without covering the pano/narration.
-- [ ] No UI control or SSE response exposes private model reasoning; old stored reasoning is not read into new responses.
-- [ ] Journey selection, Return to live, Escape, and current SSE behavior still work.
-- [ ] Automated checks and browser verification pass, or any blockers are stated plainly.
+- [ ] At 1440×900, a real Street View frame is the unmistakable hero, with no large letterbox gutters; the note/telemetry rail stays subordinate.
+- [ ] A real MapLibre route map floats above the scene on desktop, can be opened/closed by mouse and keyboard, exposes correct `aria-expanded`, and resizes correctly after opening.
+- [ ] At 390×844 and 200% zoom, the frame remains first and usable, the map can be toggled without horizontal overflow, and controls have visible focus.
+- [ ] Field note, action, turn, pose, and novelty use actual SSE data; no fabricated telemetry or placeholder examples appear after the real run starts.
+- [ ] The bottom filmstrip shows only frames received in the current session. Selecting an older available frame synchronizes image, note, pose, and map; Return to Live and Escape restore the latest frame.
+- [ ] Route steps and jump markers match actual visit events; the route does not bridge address jumps; the text step list remains when map tiles fail.
+- [ ] Existing Journey search/selection, Summary search/cards, narration pause, and scene details still work.
+- [ ] No private reasoning content appears in rendered text, accessible names, or the report.
+- [ ] `go build ./...`, `go vet ./...`, `go test ./...`, CI lint/format/staticcheck, and fresh-volume Docker + Playwright checks pass.
+- [ ] PR includes the self-contained report and screenshot evidence; final PR gates pass.
