@@ -11,6 +11,9 @@ import (
 // reasoning:{enabled:false} — so mandatory-reasoning models are excluded
 // (OpenRouter 400s a disable request for them). Prices/benchmarks that picked
 // these are in README "Model tiers"; re-check them when models churn.
+// Live-probed 2026-12-18 (real OpenRouter calls, production request shapes):
+// cheap/mid/top passed vision+driver; free's paid twin passed vision, but the
+// free image endpoint itself returned provider 503s — see README.
 type modelTier struct{ driver, vision string }
 
 var modelTiers = map[string]modelTier{
