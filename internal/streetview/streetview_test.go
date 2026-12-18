@@ -6,10 +6,52 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"sync/atomic"
 	"testing"
 )
+
+func TestImage_RequestsConfiguredSizeAndParameters(t *testing.T) {
+	const key, panoID = "test-key", "pano-123"
+	requests := make(chan url.Values, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/maps/api/streetview" {
+			t.Errorf("request = %s %s, want GET /maps/api/streetview", r.Method, r.URL.Path)
+		}
+		requests <- r.URL.Query()
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("jpeg"))
+	}))
+	t.Cleanup(server.Close)
+
+	c := New(key, server.Client())
+	c.MapsBaseURL = server.URL
+	if c.ImageSize != "640x360" {
+		t.Fatalf("default ImageSize = %q, want 640x360", c.ImageSize)
+	}
+	for _, size := range []string{c.ImageSize, "320x180"} {
+		if size == "320x180" {
+			c.ImageSize = size
+		}
+		if _, err := c.Image(t.Context(), panoID, 12.3, -4.5, 75); err != nil {
+			t.Fatalf("Image(size %q) error = %v", c.ImageSize, err)
+		}
+		got := <-requests
+		want := url.Values{
+			"size":              {size},
+			"pano":              {panoID},
+			"key":               {key},
+			"return_error_code": {"true"},
+			"heading":           {"12.3"},
+			"pitch":             {"-4.5"},
+			"fov":               {"75.0"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("request parameters = %v, want %v", got, want)
+		}
+	}
+}
 
 func TestNode_MapsMetadataAndRecoversAfterTemporaryFailure(t *testing.T) {
 	const key = "test+key"

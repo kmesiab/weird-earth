@@ -71,17 +71,19 @@ The captain's log is stored only in SQLite. Each `anchors` row stores its title,
 
 `http://localhost:8099/dashboard` (`-http` to change). Go SSE (`/events`) from an in-process event bus, assets embedded with `embed.FS`. Tabs: Live (current frame, public field note, map, latest scene, memory) · Journey (searchable field notes, actions, visits, notes, and anchors) · Summary (searchable captain's-log entries).
 
-These screenshots were captured directly from the running dashboard:
+Screenshots from the updated live console (captured from the real Docker run):
 
-![Live dashboard with a Street View panorama, public field note, and compact numbered walking map](docs/images/dashboard-live-panorama.png)
+![Explorer Console with a cinematic Street View hero and floating route map](docs/ux/panorama-explorer-ux/screenshots/desktop-live-map-open.png)
 
-![Journey tab showing the chronological field-note and action timeline](docs/images/dashboard-journey-panorama.png)
+![Explorer Console with the floating map closed](docs/ux/panorama-explorer-ux/screenshots/desktop-live-map-closed.png)
 
-![Summary tab showing saved discoveries with their scene images and field notes](docs/images/dashboard-summary-panorama.png)
+![Explorer Console on a mobile viewport with the floating map open](docs/ux/panorama-explorer-ux/screenshots/mobile-live-map-open.png)
 
-The **Live** tab streams the current public field note and frame. **Journey** is a searchable timeline of field notes, moves, notes, tool calls, and log entries; selecting a field note returns to its frame and map location. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each field note so you can read it before the agent moves on.
+See the [standalone Explorer Console UX and verification report](docs/ux/panorama-explorer-ux/report.html), with desktop/mobile screenshots and measured browser/check results.
 
-Live view presents the current Street View frame and public field note beside the compact route map. Expand **Scene details** for the pano id, camera pose, and photo credit.
+The **Live** tab streams the current public field note and frame. **Journey** is a searchable timeline of field notes, moves, notes, tool calls, and log entries; selecting a field note with a matching captured frame returns to that frame and map location. Notes without a captured frame remain readable but are not presented as replayable. **Summary** lets you search captain's-log observations and expand their scene descriptions. Set `WEIRD_TURN_PAUSE` (e.g. `2s`) to pause after each field note so you can read it before the agent moves on.
+
+Live view presents the current Street View frame as the hero, the public field note and current camera position in a side rail, and the MapLibre route in a floating window that can be toggled open/closed. The captured-frame strip links only to real images from the active session. Frame metadata stays tied to the displayed capture; if the camera moves without a new image, the UI labels that distinction. Expand **Scene details** for the pano id, capture pose, and photo credit.
 
 The map is [MapLibre GL JS](https://maplibre.org/), loaded pinned from the unpkg CDN (`maplibre-gl@6.21.0`, the ES module and the CSS, no key). It renders [OpenFreeMap](https://openfreemap.org/)'s hosted Liberty vector style at `https://tiles.openfreemap.org/styles/liberty`. The stack is fully keyless: no registration and no tile-provider key. The walking map shows numbered visited steps, walked route segments, jump markers, current position, and anchor markers. If the map cannot load, it shows an unavailable state while the rest of the dashboard remains live on the same SSE stream.
 

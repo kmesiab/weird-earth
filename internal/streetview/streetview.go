@@ -60,7 +60,7 @@ func New(key string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 20 * time.Second}
 	}
-	return &Client{Key: key, HTTP: httpClient, ImageSize: "640x640", MapsBaseURL: DefaultMapsBaseURL, TilesBaseURL: DefaultTilesBaseURL}
+	return &Client{Key: key, HTTP: httpClient, ImageSize: "640x360", MapsBaseURL: DefaultMapsBaseURL, TilesBaseURL: DefaultTilesBaseURL}
 }
 
 func (c *Client) mapsURL(path string) string {

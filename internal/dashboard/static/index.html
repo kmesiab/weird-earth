@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>weird-earth · captain's console</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.21.0/dist/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -21,46 +22,70 @@
 <main>
   <section class="view" id="v-live">
     <div class="main-stage">
-      <section class="panel" id="p-view">
-        <h2>Live view</h2>
+      <section id="p-view" class="scene-column" aria-labelledby="live-view-heading">
+        <h2 id="live-view-heading" class="visually-hidden">Live view</h2>
         <div class="pano-frame">
-          <img id="frame" alt="current Street View frame"><div id="frame-empty" class="dim">Waiting for the first picture…</div>
-          <div class="frame-narration">
-            <span class="label">Field note</span>
-            <div class="narration-controls">
-              <span id="live-action" class="dim small">Waiting for the explorer</span>
-              <button id="narration-pause" class="iconbtn" aria-pressed="false">Pause</button>
-            </div>
-            <div id="narration-thinking" class="thinking-bubble" role="status" aria-live="polite" hidden>
-              <span class="thinking-label">Thinking</span>
-              <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-            </div>
-            <p id="narration-text" aria-live="polite">Waiting for the first field note…</p>
+          <img id="frame" alt="Current Google Street View panorama">
+          <div id="frame-empty" class="dim">Waiting for the first picture…</div>
+          <span class="image-source-label">Google Street View · Explorer view</span>
+          <div id="map-window" class="map-window">
+            <section id="p-map" class="map-panel" aria-labelledby="map-heading">
+              <h2 id="map-heading">Walking route</h2>
+              <div id="map" role="region" aria-label="Explorer map and walking route"></div>
+              <div id="walk-steps" class="walk-steps" aria-label="Walking steps"></div>
+            </section>
           </div>
         </div>
         <div class="view-actions">
+          <button id="btn-map-toggle" class="iconbtn" type="button" title="Toggle route map" aria-controls="map-window" aria-expanded="true">Map</button>
           <button id="btn-copy-pose" class="iconbtn" title="Copy pose">⧉ pose</button>
           <button id="btn-copy-frame" class="iconbtn" title="Copy frame (base64)">🖼️ frame</button>
-          <button id="btn-return-live" class="iconbtn" title="Return to live view" style="display:none">↻ live</button>
+          <button id="btn-return-live" class="iconbtn" type="button" title="Return to live view" style="display:none">↻ Return to live</button>
         </div>
+        <section class="frame-strip-section" aria-labelledby="frame-strip-heading">
+          <div class="frame-strip-heading">
+            <h2 id="frame-strip-heading">Captured frames</h2>
+            <span class="dim small">This session</span>
+          </div>
+          <div id="frame-strip" class="frame-strip" role="group" aria-label="Captured frames from this session"></div>
+        </section>
       </section>
-      <section class="panel" id="p-map">
-        <h2>Map</h2>
-        <div id="map" role="region" aria-label="Explorer map and walking route"></div>
-        <div id="walk-steps" class="walk-steps" aria-label="Walking steps"></div>
-        <details>
-          <summary>Scene details</summary>
-          <div id="frame-meta" class="mono dim small"></div>
+      <aside class="live-rail" aria-label="Live field notes and telemetry">
+        <section class="rail-card field-note-card" aria-labelledby="field-note-heading">
+          <div class="rail-kicker">Live narration</div>
+          <h2 id="field-note-heading">Field note</h2>
+          <div class="narration-controls">
+            <span id="live-action" class="dim small">Last action: waiting for the explorer</span>
+            <button id="narration-pause" class="iconbtn" type="button" aria-label="Pause or resume narration" aria-pressed="false">Pause</button>
+          </div>
+          <div id="live-note-meta" class="note-meta mono dim small">Field note: waiting</div>
+          <div id="narration-thinking" class="thinking-bubble" role="status" aria-live="polite" hidden>
+            <span class="thinking-label">Thinking</span>
+            <span class="thinking-dots" aria-hidden="true">•••</span>
+          </div>
+          <p id="narration-text" aria-live="polite">Waiting for a field note…</p>
+        </section>
+        <section class="rail-card telemetry-card" aria-labelledby="telemetry-heading">
+          <div class="rail-kicker">Verified camera data</div>
+          <h2 id="telemetry-heading">Current camera position</h2>
           <div id="pose" class="mono small"></div>
-          <div id="scenes"></div>
-        </details>
-        <details open>
+          <div class="frame-meta-block">
+            <span class="rail-kicker">Displayed capture</span>
+            <div id="frame-meta" class="frame-meta mono dim small">Waiting for a captured frame</div>
+            <div id="frame-status" class="frame-status" role="status" aria-live="polite" hidden></div>
+          </div>
+          <details class="secondary-details">
+            <summary>Scene details</summary>
+            <div id="scenes"></div>
+          </details>
+        </section>
+        <details class="rail-card memory-card">
           <summary>Memory</summary>
           <div id="stats" class="stats"></div>
           <h3>Recent recall</h3>
           <div id="recalls"><div id="recall-empty" class="dim small">No recall queries yet this session.</div></div>
         </details>
-      </section>
+      </aside>
     </div>
   </section>
 

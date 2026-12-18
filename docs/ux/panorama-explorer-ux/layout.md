@@ -1,18 +1,19 @@
-# Layout and DOM contract
+# Layout and DOM contract — Explorer Console
 
-## Desktop
+## Desktop (1440×900 reference)
 
-- Keep the existing sticky header and Live/Journey/Summary navigation compact.
-- On Live, let the pano stage occupy the available viewport width and most of its height. Avoid the current two equal-weight card columns.
-- Place the public narration bubble inside the photo area near the lower edge on a dark translucent surface with a clear “Field note” label. Center it and constrain its width so it stays within the visible image; allow text to wrap and scroll only when necessary.
-- Add a compact chat-style “Thinking” typing bubble near the field note. Show it only during model response generation before public text arrives; three animated dots are enough. Retain the previous note while the loader is visible, then hide the loader when the next public sentence begins. Respect reduced-motion preferences.
-- Place the compact walking map in a narrow side rail beside the pano (approximately 260–300 CSS px wide, with a 160–220 px map). Keep attribution visible and never cover the photographed area or narration bubble.
-- Move scene details and memory into a compact, secondary strip below the stage or collapsed details. Do not render raw provider transcript/reasoning.
+- Keep the compact sticky header and existing Live/Journey/Summary navigation.
+- On Live, use a scene-first grid: a dominant 16:9-ish Street View stage plus a narrow (280–320 CSS px) information rail. At this viewport the real landscape frame should fill the stage without black side-bars or meaningful crop.
+- The right rail starts with public “Field note” narration and current action; continue with compact location/pose and verified scene/novelty facts. Put verbose details and memory in collapsed sections.
+- Keep a small floating route-map window over the lower-left stage by default on desktop, with an explicit “Map” toggle in the scene controls. Target roughly 300×210 CSS px. It must stay inside the photo frame, preserve visible attribution/controls, and not obscure the scene center or field-note rail.
+- Place a shallow, horizontally scrollable filmstrip along the stage bottom. It contains only captured frames from this session, each with a turn label; the selected turn has a clear state, and a live edge/Return to Live is always available. It must not invent thumbnails for old database-only notes.
+- A compact “Thinking” typing status may appear with the last public note while a new public note is being generated. Three decorative dots only; never expose private reasoning. Respect reduced motion.
 
-## Mobile/narrow viewport
+## Mobile/narrow viewport (390×844 and 200% zoom)
 
-- Keep the pano first and full-width. Put narration immediately below or as a safe bottom overlay; do not cover the image center.
-- Place the map as a compact, clearly labeled block below the pano/narration rather than an overlay that obscures the view.
+- Keep the pano first and full-width, maintaining the landscape source aspect ratio. The note/telemetry rail becomes content below the scene or a compact, collapsible section.
+- Keep the map toggle operable and the overlay fully bounded within the scene. It may default closed on narrow screens; opening it must not create horizontal page overflow or cover the only map close/toggle control.
+- Let the frame strip scroll horizontally with touch and keyboard. Keep Return to Live reachable when a historic current-session frame is selected.
 - Preserve operable controls, readable text, visible focus, and no horizontal page overflow.
 
 ## Existing IDs / integration contract
@@ -31,5 +32,7 @@ If a numbered step list is added, use the explicit `#walk-steps` element contrac
 
 - Keep one top-level page heading and section headings in order. Give the pano an informative alt text and the map an accessible name.
 - Public narration uses a polite live region and must not announce every token; batch/announce complete sentence-sized units.
+- Map toggle is a real button with an accessible name, visible focus and accurate `aria-expanded`; MapLibre must be resized after the window is shown.
+- Each frame-strip item is a semantic button with a turn/time label; keyboard focus and selection are apparent without relying on color.
 - Map steps must be identifiable without color alone. Provide a textual step number and distinguish jumps with a label/icon and/or dashed connection.
 - Buttons need accessible names and visible keyboard focus. Ensure all controls remain usable at 200% zoom.
