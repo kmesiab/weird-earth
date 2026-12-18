@@ -7,6 +7,10 @@ services:
     build: .
     image: weird-earth
     env_file: .env
+    # Model tier switch (free|cheap|mid|top; empty = built-in defaults).
+    # The shell wins over .env:  WEIRD_MODEL_TIER=cheap docker compose up
+    environment:
+      WEIRD_MODEL_TIER: "${WEIRD_MODEL_TIER:-}"
     ports:
       - "8099:8099"
     volumes:
