@@ -4,7 +4,7 @@ This is the task source of truth for the cinematic Street View console. Read `pr
 
 ## Product direction
 
-Adapt God's Eye View's immersive, instrument-panel feel to Weird Earth's actual product: a real Street View scene is the explorer's visual field. The panorama is the hero. A compact field-note/telemetry rail explains the live action. The route map is a floating window with an explicit, accessible toggle. A real-frame filmstrip lets viewers preview captured moments and return to live.
+Adapt God's Eye View's immersive, instrument-panel feel to Weird Earth's actual product: a real Street View scene is the explorer's visual field. The panorama is the hero with public narration overlaid as a caption. A telemetry rail explains the current camera/action. The route map is a floating window with an explicit, accessible toggle. A real-frame filmstrip lets viewers preview captured moments and return to live.
 
 ## Work items and ownership
 
