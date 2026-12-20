@@ -25,6 +25,7 @@ import (
 	"github.com/kmesiab/weird-earth/internal/llm"
 	"github.com/kmesiab/weird-earth/internal/loop"
 	"github.com/kmesiab/weird-earth/internal/memory"
+	"github.com/kmesiab/weird-earth/internal/retryhttp"
 	"github.com/kmesiab/weird-earth/internal/streetview"
 	"github.com/kmesiab/weird-earth/internal/vision"
 )
@@ -94,7 +95,10 @@ func run(ctx context.Context, argv []string) error {
 	if mapsKey == "" {
 		return errors.New("GOOGLE_MAPS_API_KEY is required (Street View Static API + Map Tiles API + Geocoding API enabled)")
 	}
-	httpc := &http.Client{Timeout: 20 * time.Second}
+	retryTransport := &retryhttp.Transport{HostIntervals: map[string]time.Duration{
+		"nominatim.openstreetmap.org": time.Second,
+	}}
+	httpc := &http.Client{Transport: retryTransport, Timeout: 20 * time.Second}
 	geo := geocode.Fallback{geocode.Google{Key: mapsKey, HTTP: httpc}, geocode.Nominatim{UserAgent: "weird-earth/0.1", HTTP: httpc}}
 	sv := streetview.New(mapsKey, httpc)
 
@@ -103,6 +107,7 @@ func run(ctx context.Context, argv []string) error {
 		return errors.New("OPENROUTER_API_KEY is required (vision, embeddings and the -driver llm model)")
 	}
 	or := llm.NewOpenRouter(orKey)
+	or.HTTP.Transport = retryTransport
 	var vis loop.Vision = &vision.LLMPerceiver{C: or, Model: *visionModel, MaxTokens: *visionMaxTokens}
 	var emb loop.Embedder = vision.LLMEmbedder{C: or, Model: *embedModel, D: *embedDim}
 
@@ -127,7 +132,9 @@ func run(ctx context.Context, argv []string) error {
 		log.Printf("dashboard: http://localhost%s/dashboard", *addr)
 	}
 
-	h := &loop.Harness{Cfg: cfg, SV: sv, Geo: geo, Vis: vis, Emb: emb, Ctx: geoctx.New(), Mem: mem, Bus: bus,
+	gctx := geoctx.New()
+	gctx.HTTP = httpc // share the same smart client for weather/Nominatim fetches
+	h := &loop.Harness{Cfg: cfg, SV: sv, Geo: geo, Vis: vis, Emb: emb, Ctx: gctx, Mem: mem, Bus: bus,
 		Logf: log.Printf}
 	h.Init()
 	log.Printf("session %d · mode=%s · tier=%s · driver=%s · vision=%s · embed=%s · sqlite-vec %s", mem.SessionID, *mode, *tier, *driverModel, vis.Name(), emb.Name(), mem.VecVersion())

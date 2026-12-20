@@ -7,13 +7,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"syscall"
 	"time"
+
+	"github.com/kmesiab/weird-earth/internal/retry"
+	"github.com/kmesiab/weird-earth/internal/retryhttp"
 )
 
 type Client struct {
@@ -27,6 +27,7 @@ type HTTPError struct {
 	StatusCode       int
 	Body             string
 	RetryAfterHeader string
+	RetryExhausted   bool
 }
 
 func (e *HTTPError) Error() string {
@@ -34,24 +35,14 @@ func (e *HTTPError) Error() string {
 }
 
 func (e *HTTPError) Retryable() bool {
-	return e.StatusCode == http.StatusRequestTimeout || e.StatusCode == http.StatusTooManyRequests || e.StatusCode >= 500 && e.StatusCode <= 599
+	return !e.RetryExhausted && (e.StatusCode == http.StatusRequestTimeout || e.StatusCode == http.StatusTooManyRequests || e.StatusCode >= 500 && e.StatusCode <= 599)
 }
 
 func (e *HTTPError) RetryAfter() string { return e.RetryAfterHeader }
 
 // Retryable reports transient HTTP and transport errors that may succeed on retry.
 func Retryable(err error) bool {
-	var status interface{ Retryable() bool }
-	if errors.As(err, &status) {
-		return status.Retryable()
-	}
-	if errors.Is(err, context.Canceled) {
-		return false
-	}
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout() ||
-		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE)
+	return retry.Retryable(err)
 }
 
 func NewOpenRouter(key string) *Client {
@@ -123,7 +114,7 @@ func (c *Client) newPost(ctx context.Context, path string, in any) (*http.Reques
 // httpError reads a non-200 reply into an *HTTPError labelled with path.
 func httpError(path string, resp *http.Response) *HTTPError {
 	b, _ := io.ReadAll(resp.Body)
-	return &HTTPError{Path: path, StatusCode: resp.StatusCode, Body: string(b), RetryAfterHeader: resp.Header.Get("Retry-After")}
+	return &HTTPError{Path: path, StatusCode: resp.StatusCode, Body: string(b), RetryAfterHeader: resp.Header.Get("Retry-After"), RetryExhausted: retryhttp.Exhausted(resp)}
 }
 
 func (c *Client) post(ctx context.Context, path string, in, out any) error {
@@ -139,7 +130,10 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	if resp.StatusCode != http.StatusOK {
 		return httpError(path, resp)
 	}
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
 	return json.Unmarshal(b, out)
 }
 
