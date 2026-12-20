@@ -3,6 +3,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const t = (ts) => new Date(ts).toLocaleTimeString();
 const td = (ts) => new Date(ts).toLocaleString();
 const stripToolCall = (text) => String(text ?? "").replace(/\s*(?:go_forward|take_picture|search_address|drop_anchor|take_notes|recall|turn_left|turn_right|pan_up|pan_down|zoom_in|zoom_out)\s*\([^)]*\)[.!?]*\s*$/i, "").trim();
+const toolCallStart = /\b(?:go_forward|take_picture|search_address|drop_anchor|take_notes|recall|turn_left|turn_right|pan_up|pan_down|zoom_in|zoom_out)\s*\(/i;
 
 // ---- session state ----
 let sessionStart = Date.now();
@@ -90,14 +91,16 @@ function collectNarration(event) {
   if (event.final) {
     // Record authoritative text on final; leave progressive text otherwise.
     if (event.text && event.text !== "(no public field note)") {
-      narration.text = stripToolCall(event.text) || "(no public field note)";
+      narration.text = event.text;
     } else {
       narration.text = "";
     }
     setThinkingBubble(false);
     streamActive = false;
   }
-  const rest = narration.text.slice(narration.offset);
+  let rest = narration.text.slice(narration.offset);
+  const toolStart = rest.search(toolCallStart);
+  if (toolStart !== -1) rest = rest.slice(0, toolStart);
   for (const { segment, index } of sentences.segment(rest)) {
     // The final segment may still grow as more tokens arrive.
     if (!event.final && index + segment.length === rest.length) break;
@@ -228,7 +231,7 @@ function renderJourney() {
       if (frameTurn !== null) {
         div.tabIndex = 0;
         div.setAttribute("role", "button");
-        div.setAttribute("aria-label", `Show captured frame ${frameTurn} with field note from turn ${e.turn}`);
+        div.setAttribute("aria-label", `Show captured frame ${frameTurn} with field note from turn ${e.turn}: ${e.text}`);
       }
     }
     div.innerHTML = journeyEntryHTML(e);
@@ -519,6 +522,10 @@ function mapUnavailable() {
   el.replaceChildren();
   el.classList.add("map-unavailable");
   el.textContent = "Map unavailable — the map couldn't be loaded. The rest of the console is still live.";
+  const steps = $("walk-steps");
+  steps.classList.add("walk-steps-fallback");
+  $("p-view").insertBefore(steps, document.querySelector(".view-actions"));
+  renderWalkStepsUI();
 }
 function syncMap() {
   if (!mapReady || !map) return;
@@ -888,11 +895,8 @@ if (mapToggle && mapWindow) {
   const isMapVisible = () => !mapWindow.hidden
     && getComputedStyle(mapWindow).display !== "none"
     && getComputedStyle(mapWindow).visibility !== "hidden";
-  mapToggle.setAttribute("aria-expanded", String(isMapVisible()));
-  mapToggle.onclick = () => {
-    const visible = !isMapVisible();
-    mapWindow.hidden = !visible;
-    mapWindow.style.display = visible ? "block" : "none";
+  const syncMapVisibility = () => {
+    const visible = isMapVisible();
     mapToggle.setAttribute("aria-expanded", String(visible));
     if (visible) requestAnimationFrame(() => {
       if (!isMapVisible() || !mapReady || !map) return;
@@ -901,6 +905,14 @@ if (mapToggle && mapWindow) {
         syncMap();
       } catch (_) {}
     });
+  };
+  syncMapVisibility();
+  matchMedia("(max-width: 650px)").addEventListener("change", syncMapVisibility);
+  mapToggle.onclick = () => {
+    const visible = !isMapVisible();
+    mapWindow.hidden = !visible;
+    mapWindow.style.display = visible ? "block" : "none";
+    syncMapVisibility();
   };
 }
 renderFrameStrip();
