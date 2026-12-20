@@ -2,6 +2,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const t = (ts) => new Date(ts).toLocaleTimeString();
 const td = (ts) => new Date(ts).toLocaleString();
+const stripToolCall = (text) => String(text ?? "").replace(/\s*(?:go_forward|take_picture|search_address|drop_anchor|take_notes|recall|turn_left|turn_right|pan_up|pan_down|zoom_in|zoom_out)\s*\([^)]*\)[.!?]*\s*$/i, "").trim();
+const toolCallStart = /\b(?:go_forward|take_picture|search_address|drop_anchor|take_notes|recall|turn_left|turn_right|pan_up|pan_down|zoom_in|zoom_out)\s*\(/i;
 
 // ---- session state ----
 let sessionStart = Date.now();
@@ -28,6 +30,7 @@ let stepMeta = [];         // {number,lat,lng,pano,jump} per visit event
 
 // ---- journey + log ----
 const framesByTurn = {};   // turn -> base64 jpeg
+const camerasByTurn = {};  // turn -> camera pose captured with the frame
 const novelties = {};         // scene id -> novelty event {status, similarity, threshold}
 function renderNovelty(id) {
   const d = novelties[id];
@@ -42,8 +45,10 @@ const thoughts = [];       // {turn, text, ts, camera, sceneId}
 const journey = [];        // {type: thought|visit|note|anchor, ts, ...} chronological
 const logs = [];           // anchor entries for the Captain's log tab, newest first
 let selectedTurn = null;
+let selectedThoughtTurn = null;
 let latestFrameTurn = null;
 let latestCamera = null; // most recent camera pose from any SSE event
+let latestThought = null;
 const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
 const narration = { text: "", offset: 0, shown: "", queue: [] };
 let narrationTimer;
@@ -93,12 +98,15 @@ function collectNarration(event) {
     setThinkingBubble(false);
     streamActive = false;
   }
-  const rest = narration.text.slice(narration.offset);
+  let rest = narration.text.slice(narration.offset);
+  const toolStart = rest.search(toolCallStart);
+  if (toolStart !== -1) rest = rest.slice(0, toolStart);
   for (const { segment, index } of sentences.segment(rest)) {
     // The final segment may still grow as more tokens arrive.
     if (!event.final && index + segment.length === rest.length) break;
-    if (segment.trim()) {
-      narration.queue.push(segment.trim());
+    const sentence = stripToolCall(segment);
+    if (sentence) {
+      narration.queue.push(sentence);
       // Signal the UI to pick up this newly completed sentence (only in live).
       if (liveMode) tryShowNextSentence();
     }
@@ -132,7 +140,7 @@ function resetNarration() {
     // sentences so they resume in order when returning to live.
     // Preserve underlying streamActive so future live return picks it up correctly.
     setThinkingBubble(false);
-    $("narration-text").textContent = thoughts.find((entry) => entry.turn === selectedTurn)?.text || "No field note for this turn.";
+    $("narration-text").textContent = thoughts.find((entry) => entry.turn === selectedThoughtTurn)?.text || "No field note for this captured frame.";
     return;
   }
   // Live mode — preserve queued sentences (they may finish rendering after pause/resume).
@@ -190,7 +198,9 @@ function journeyEntryHTML(e) {
   if (e.type === "thought") {
     const pose = e.camera ? `${e.camera.Heading.toFixed(0)}° hdg` : "";
     const sceneTag = e.sceneId != null ? ` · scene #${e.sceneId}` : "";
-    return `<div class="entry-meta"><span class="turn">t${e.turn}</span>${ts}<span class="pose dim">${pose}${sceneTag}</span></div><div class="entry-text">${esc(e.text)}</div>`;
+    const frameTurn = frameTurnForThought(e);
+    const capture = frameTurn === null ? " · no captured frame at this camera" : ` · frame t${frameTurn}`;
+    return `<div class="entry-meta"><span class="turn">t${e.turn}</span>${ts}<span class="pose dim">${pose}${sceneTag}${capture}</span></div><div class="entry-text">${esc(e.text)}</div>`;
   }
   if (e.type === "visit") {
     const coords = hasValidCoords(e.lat, e.lng) ? `${e.lat.toFixed(5)}, ${e.lng.toFixed(5)}` : "location unavailable";
@@ -212,11 +222,29 @@ function renderJourney() {
   const q = $("timeline-search").value;
   const visible = journey.filter((e) => journeyMatches(e, q)).sort((a, b) => new Date(a.ts || 0) - new Date(b.ts || 0));
   for (const e of visible) {
+    const frameTurn = e.type === "thought" ? frameTurnForThought(e) : null;
     const div = document.createElement("div");
-    div.className = "thought-entry" + (e.type === "thought" ? " clickable" : "") + (selectedTurn === e.turn && e.type === "thought" ? " active" : "");
-    if (e.type === "thought") div.dataset.turn = e.turn;
+    div.className = "thought-entry" + (frameTurn !== null ? " clickable" : "") + (selectedThoughtTurn === e.turn && e.type === "thought" ? " active" : "");
+    if (e.type === "thought") {
+      div.dataset.turn = e.turn;
+      if (frameTurn !== null) div.dataset.frameTurn = frameTurn;
+      if (frameTurn !== null) {
+        div.tabIndex = 0;
+        div.setAttribute("role", "button");
+        div.setAttribute("aria-label", `Show captured frame ${frameTurn} with field note from turn ${e.turn}: ${e.text}`);
+      }
+    }
     div.innerHTML = journeyEntryHTML(e);
-    if (e.type === "thought") div.onclick = () => { switchTab("live"); showTurn(e.turn); };
+    if (frameTurn !== null) {
+      div.onclick = () => { switchTab("live"); showTurn(frameTurn, e.turn); };
+      div.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          switchTab("live");
+          showTurn(frameTurn, e.turn);
+        }
+      };
+    }
     el.appendChild(div);
   }
   if (scrollAtBottom()) el.scrollTop = el.scrollHeight;
@@ -276,15 +304,106 @@ function loadFrame(turn) {
   $("frame-empty").style.display = "none";
 }
 
+function sameCamera(a, b) {
+  return !!a && !!b && a.Pano === b.Pano
+    && a.Heading === b.Heading && a.Pitch === b.Pitch && a.FOV === b.FOV;
+}
+
+function frameTurnForThought(entry) {
+  if (!entry?.camera) return null;
+  return Object.keys(camerasByTurn)
+    .map(Number)
+    .sort((a, b) => b - a)
+    .find((turn) => framesByTurn[turn] && sameCamera(camerasByTurn[turn], entry.camera)) ?? null;
+}
+
+function thoughtTurnForFrame(turn) {
+  const camera = camerasByTurn[turn];
+  if (!camera) return null;
+  for (let i = thoughts.length - 1; i >= 0; i--) {
+    if (sameCamera(thoughts[i].camera, camera)) return thoughts[i].turn;
+  }
+  return null;
+}
+
+function renderLiveNoteMeta(entry = latestThought) {
+  const meta = $("live-note-meta");
+  if (!meta) return;
+  if (!entry) {
+    meta.textContent = "Field note: waiting";
+    return;
+  }
+  const frameTurn = frameTurnForThought(entry);
+  meta.textContent = frameTurn === null
+    ? `Field note t${entry.turn} · no capture at this camera`
+    : `Field note t${entry.turn} · captured frame t${frameTurn}`;
+}
+
+function renderFrameDetails(turn) {
+  const frameCamera = camerasByTurn[turn];
+  const meta = $("frame-meta");
+  const status = $("frame-status");
+  if (!frameCamera) {
+    meta.textContent = "Capture position unavailable";
+    status.hidden = true;
+    return;
+  }
+  meta.textContent = `${frameCamera.Pano} · hdg ${frameCamera.Heading.toFixed(0)}° pitch ${frameCamera.Pitch.toFixed(0)}° fov ${frameCamera.FOV.toFixed(0)}° · ${frameCamera.Copyright || ""} (captured t${turn})`;
+  const currentCamera = liveMode ? latestCamera : camerasByTurn[selectedTurn];
+  const moved = currentCamera && !sameCamera(frameCamera, currentCamera);
+  status.hidden = !moved;
+  status.textContent = moved ? `Camera moved · still showing captured frame from turn ${turn}` : "";
+}
+
+function renderFrameStrip() {
+  const strip = $("frame-strip");
+  if (!strip) return;
+  const focusedTurn = strip.contains(document.activeElement)
+    ? document.activeElement.dataset.turn
+    : null;
+  const turns = Object.keys(framesByTurn)
+    .map(Number)
+    .filter((turn) => Number.isFinite(turn) && framesByTurn[turn])
+    .sort((a, b) => a - b);
+  strip.setAttribute("role", "group");
+  strip.setAttribute("aria-label", "Captured frames");
+  strip.replaceChildren();
+  for (const turn of turns) {
+    const button = document.createElement("button");
+    const isLiveEdge = turn === latestFrameTurn;
+    const isSelected = liveMode ? isLiveEdge : turn === selectedTurn;
+    button.type = "button";
+    button.className = `frame-strip-item${isLiveEdge ? " live-edge" : ""}${isSelected ? " selected" : ""}`;
+    button.dataset.turn = String(turn);
+    button.setAttribute("aria-label", `Turn ${turn}${isLiveEdge ? liveMode ? ", selected live frame" : ", latest frame, return to live" : ""}`);
+    button.setAttribute("aria-pressed", String(isSelected));
+    const thumbnail = document.createElement("img");
+    thumbnail.src = `data:image/jpeg;base64,${framesByTurn[turn]}`;
+    thumbnail.alt = "";
+    thumbnail.setAttribute("aria-hidden", "true");
+    thumbnail.draggable = false;
+    thumbnail.style.cssText = "display:block;width:96px;height:54px;object-fit:cover;border-radius:3px";
+    const label = document.createElement("span");
+    label.textContent = `Turn ${turn}${isLiveEdge ? " · Live" : ""}`;
+    button.append(thumbnail, label);
+    button.onclick = () => isLiveEdge ? returnToLive() : showTurn(turn);
+    strip.appendChild(button);
+  }
+  if (focusedTurn !== null) {
+    const focused = [...strip.children].find((button) => button.dataset.turn === focusedTurn);
+    focused?.focus({ preventScroll: true });
+  }
+}
+
 function returnToLive() {
   liveMode = true;
   selectedTurn = null;
+  selectedThoughtTurn = null;
   if (latestFrameTurn !== null) loadFrame(latestFrameTurn);
   // Prefer the most recent camera pose from any event (visit/frame/camera/SSE).
   // Fall back to the last completed thought's camera if no newer pose exists.
   const cam = latestCamera || (thoughts.length ? thoughts[thoughts.length - 1].camera : null);
   if (cam) {
-    $("frame-meta").textContent = `${cam.Pano} · hdg ${cam.Heading.toFixed(0)}° pitch ${cam.Pitch.toFixed(0)}° fov ${cam.FOV.toFixed(0)}° · ${cam.Copyright || ""} (live)`;
     $("pose").textContent = `${cam.Pano} · ${cam.Lat.toFixed(5)}, ${cam.Lng.toFixed(5)} · hdg ${cam.Heading.toFixed(0)}° · pitch ${cam.Pitch.toFixed(0)}° · fov ${cam.FOV.toFixed(0)}°`;
     // Restore the pink current-position marker to latest coordinates.
     position = point(cam.Lng, cam.Lat);
@@ -295,6 +414,8 @@ function returnToLive() {
       }
     } catch (_) {}
   }
+  if (latestFrameTurn !== null) renderFrameDetails(latestFrameTurn);
+  renderLiveNoteMeta();
   document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => el.classList.remove("active"));
   $("btn-return-live").style.display = "none";
   // Restore thinking-bubble visibility if a thought is still being generated.
@@ -302,29 +423,34 @@ function returnToLive() {
   resetNarration();
   // Re-sync map so the marker snaps back to the live position.
   syncMap();
+  renderFrameStrip();
 }
 
-function showTurn(turn) {
+function showTurn(turn, thoughtTurn = thoughtTurnForFrame(turn)) {
   liveMode = false;
   loadFrame(turn);
-  const entry = thoughts.find((e) => e.turn === turn);
-  if (entry && entry.camera) {
-    const c = entry.camera;
-    $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (t${turn})`;
+  selectedTurn = turn;
+  selectedThoughtTurn = thoughtTurn;
+  const entry = thoughts.find((e) => e.turn === thoughtTurn);
+  const camera = camerasByTurn[turn] || entry?.camera;
+  if (camera) {
+    const c = camera;
+    renderFrameDetails(turn);
     $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
     if (map) map.flyTo({ center: [c.Lng, c.Lat], zoom: Math.max(map.getZoom(), 15), duration: 500 });
     // Sync the pink current-position marker to this historical coordinate.
     position = point(c.Lng, c.Lat);
     syncMap();
   }
-  selectedTurn = turn;
   resetNarration();
+  renderLiveNoteMeta(entry);
   $("btn-return-live").style.display = "inline-block";
   document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => {
-    const active = parseInt(el.dataset.turn, 10) === turn;
+    const active = parseInt(el.dataset.turn, 10) === thoughtTurn;
     el.classList.toggle("active", active);
     if (active) el.scrollIntoView({ behavior: "smooth", block: "center" });
   });
+  renderFrameStrip();
 }
 
 function copyFrame(turn) {
@@ -396,6 +522,10 @@ function mapUnavailable() {
   el.replaceChildren();
   el.classList.add("map-unavailable");
   el.textContent = "Map unavailable — the map couldn't be loaded. The rest of the console is still live.";
+  const steps = $("walk-steps");
+  steps.classList.add("walk-steps-fallback");
+  $("p-view").insertBefore(steps, document.querySelector(".view-actions"));
+  renderWalkStepsUI();
 }
 function syncMap() {
   if (!mapReady || !map) return;
@@ -630,10 +760,12 @@ const H = {
     // not overwrite their selected pose display.
     if (liveMode) {
       $("pose").textContent = `${d.Pano} · ${d.Lat.toFixed(5)}, ${d.Lng.toFixed(5)} · hdg ${d.Heading.toFixed(0)}° · pitch ${d.Pitch.toFixed(0)}° · fov ${d.FOV.toFixed(0)}°`;
+      if (latestFrameTurn !== null) renderFrameDetails(latestFrameTurn);
     }
   },
   frame(d) {
     framesByTurn[d.turn] = d.image;
+    if (d.camera) camerasByTurn[d.turn] = d.camera;
     latestFrameTurn = d.turn;
     currentTurn = d.turn;
     updateSessionBadge();
@@ -642,36 +774,47 @@ const H = {
     if (d.camera) latestCamera = d.camera;
     if (liveMode) {
       loadFrame(d.turn);
+      $("live-action").textContent = `Last action: Take picture · turn ${d.turn}`;
       const c = d.camera;
-      $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""}`;
+      renderFrameDetails(d.turn);
+      renderLiveNoteMeta();
       H.camera(c);
       selectedTurn = null;
+      selectedThoughtTurn = null;
       $("btn-return-live").style.display = "none";
       document.querySelectorAll("#thought-timeline .thought-entry").forEach((el) => el.classList.remove("active"));
     }
+    renderJourney();
+    renderFrameStrip();
   },
   thought(d, ts) {
     collectNarration(d);
     if (d.final) {
-      const text = d.text || narration.text || "(no public field note)";
+      const text = stripToolCall(d.text || narration.text) || "No public field note for this turn.";
       narration.text = "";
       narration.offset = 0;
       const entry = { turn: d.turn, text, ts: d.ts || ts, camera: d.camera, sceneId: d.scene };
       thoughts.push(entry);
+      latestThought = entry;
       journey.push({ type: "thought", ...entry });
+      if (d.camera && !camerasByTurn[d.turn]) camerasByTurn[d.turn] = d.camera;
       currentTurn = d.turn;
       updateSessionBadge();
       renderJourney();
+      if (liveMode) renderLiveNoteMeta(entry);
       if (liveMode && selectedTurn === null && d.camera) {
         const c = d.camera;
-        $("frame-meta").textContent = `${c.Pano} · hdg ${c.Heading.toFixed(0)}° pitch ${c.Pitch.toFixed(0)}° fov ${c.FOV.toFixed(0)}° · ${c.Copyright || ""} (live)`;
         $("pose").textContent = `${c.Pano} · ${c.Lat.toFixed(5)}, ${c.Lng.toFixed(5)} · hdg ${c.Heading.toFixed(0)}° · pitch ${c.Pitch.toFixed(0)}° · fov ${c.FOV.toFixed(0)}°`;
+        if (latestFrameTurn !== null) renderFrameDetails(latestFrameTurn);
+      } else if (!liveMode && selectedThoughtTurn === d.turn) {
+        const frameTurn = frameTurnForThought(entry);
+        if (frameTurn !== null) showTurn(frameTurn, d.turn);
       }
     }
   },
   tool(d, ts) {
     const verb = d.verb.replaceAll("_", " ");
-    $("live-action").textContent = `${verb.charAt(0).toUpperCase()}${verb.slice(1)} · turn ${d.turn}`;
+    $("live-action").textContent = `Last action: ${verb.charAt(0).toUpperCase()}${verb.slice(1)} · turn ${d.turn}`;
     journey.push({ type: "tool", ts, turn: d.turn, verb: d.verb, args: d.args, result: d.result });
     renderJourney();
   },
@@ -745,6 +888,34 @@ for (const kind of Object.keys(H)) {
 
 // ---- UI wiring ----
 $("btn-return-live").onclick = returnToLive;
+const mapToggle = $("btn-map-toggle");
+const mapWindow = $("map-window");
+if (mapToggle && mapWindow) {
+  mapToggle.setAttribute("aria-controls", "map-window");
+  const isMapVisible = () => !mapWindow.hidden
+    && getComputedStyle(mapWindow).display !== "none"
+    && getComputedStyle(mapWindow).visibility !== "hidden";
+  const syncMapVisibility = () => {
+    const visible = isMapVisible();
+    mapToggle.setAttribute("aria-expanded", String(visible));
+    if (visible) requestAnimationFrame(() => {
+      if (!isMapVisible() || !mapReady || !map) return;
+      try {
+        map.resize();
+        syncMap();
+      } catch (_) {}
+    });
+  };
+  syncMapVisibility();
+  matchMedia("(max-width: 650px)").addEventListener("change", syncMapVisibility);
+  mapToggle.onclick = () => {
+    const visible = !isMapVisible();
+    mapWindow.hidden = !visible;
+    mapWindow.style.display = visible ? "block" : "none";
+    syncMapVisibility();
+  };
+}
+renderFrameStrip();
 $("narration-pause").onclick = () => {
   narrationPaused = !narrationPaused;
   $("narration-pause").setAttribute("aria-pressed", String(narrationPaused));
@@ -768,19 +939,35 @@ document.querySelectorAll(".tab").forEach((b) => { b.onclick = () => switchTab(b
 
 // keyboard navigation: arrow keys move through journey entries, Escape returns to live
 document.addEventListener("keydown", (ev) => {
-  if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
+  if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA" || ev.target.isContentEditable) return;
+  if (ev.key === "Escape") {
+    returnToLive();
+    switchTab("live");
+    return;
+  }
+  if (ev.target.closest?.("#frame-strip")) {
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+      const buttons = [...$("frame-strip").querySelectorAll("button")];
+      const index = buttons.indexOf(ev.target.closest("button"));
+      const next = buttons[index + (ev.key === "ArrowRight" ? 1 : -1)];
+      ev.preventDefault();
+      if (next) {
+        next.focus();
+        next.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      return;
+    }
+    return;
+  }
   if (ev.key === "ArrowRight" || ev.key === "ArrowDown" || ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
     ev.preventDefault();
     switchTab("journey");
     const entries = document.querySelectorAll("#thought-timeline .thought-entry.clickable");
     if (!entries.length) return;
     const fwd = ev.key === "ArrowRight" || ev.key === "ArrowDown";
-    let idx = selectedTurn === null ? (fwd ? -1 : entries.length) : entries.findIndex((el) => parseInt(el.dataset.turn, 10) === selectedTurn);
+    let idx = selectedThoughtTurn === null ? (fwd ? -1 : entries.length) : entries.findIndex((el) => parseInt(el.dataset.turn, 10) === selectedThoughtTurn);
     idx = (idx + (fwd ? 1 : -1) + entries.length) % entries.length;
-    showTurn(parseInt(entries[idx].dataset.turn, 10));
-  } else if (ev.key === "Escape") {
-    returnToLive();
-    switchTab("live");
+    showTurn(parseInt(entries[idx].dataset.frameTurn, 10), parseInt(entries[idx].dataset.turn, 10));
   }
 });
 
