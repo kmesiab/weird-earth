@@ -36,6 +36,8 @@ Return ONLY a JSON object with exactly these keys:
   "objects": [ string ]    // up to 20 salient object class labels, lowercase singular nouns ("street lamp", "taxi", "vending machine", "shrine", "flower pot")
 }
 
+CRITICAL: DO NOT return bounding boxes, coordinates, or detection formats. Return ONLY the JSON structure shown above with description, proper_nouns, and objects keys.
+
 Ignore Street View interface overlays, watermarks, and image-provider credits: do not mention them in the description, proper_nouns, or objects. In particular, the Google logo or © Google credit at the frame edge is attribution, not a scene brand. Still report Google or any other brand when it appears on an actual sign, vehicle, storefront, or object in the photographed scene.`
 
 // LLMPerceiver does description + proper nouns + object labels in ONE chat call with JSON output.
