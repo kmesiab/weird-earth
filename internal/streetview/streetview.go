@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kmesiab/weird-earth/internal/retry"
 	"github.com/kmesiab/weird-earth/internal/retryhttp"
 )
 
@@ -121,6 +122,11 @@ func (c *Client) get(ctx context.Context, base string, q url.Values) (reply, err
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		// Preserve exhaustion marker even if body read fails
+		if retryhttp.Exhausted(resp) {
+			// Create a non-retryable error that preserves the exhaustion
+			return reply{}, &retry.ExhaustedError{Err: c.redactKey(err)}
+		}
 		return reply{}, c.redactKey(err)
 	}
 	return reply{resp.StatusCode, resp.Header.Get("Content-Type"), body, resp.Header.Get("Retry-After"), retryhttp.Exhausted(resp)}, nil

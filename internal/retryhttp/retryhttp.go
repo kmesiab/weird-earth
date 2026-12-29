@@ -41,9 +41,14 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	bodyCanReplay := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
 	attempts := 0
 	var nextBody io.ReadCloser
+	var originalBodyClosed bool
 	defer func() {
 		if nextBody != nil {
 			_ = nextBody.Close()
+		}
+		// Close original body if it never reached Base.RoundTrip
+		if req.Body != nil && req.Body != http.NoBody && !originalBodyClosed {
+			_ = req.Body.Close()
 		}
 	}()
 	var lastResp *http.Response
@@ -58,6 +63,10 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			nextBody = nil
 		}
 		attempts++
+		// Mark that original body reached Base.RoundTrip
+		if attempts == 1 && req.Body != nil && req.Body != http.NoBody {
+			originalBodyClosed = true
+		}
 		resp, err := base.RoundTrip(attemptReq)
 		lastResp = resp
 		if err != nil {
@@ -69,6 +78,15 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 				if !bodyCanReplay {
 					// Stop here and prevent outer retry layers from replaying the body.
 					return &retry.ExhaustedError{Err: err}
+				}
+				// For POST requests, need additional idempotency guarantees
+				if req.Method == http.MethodPost {
+					// Check for idempotency key or other guarantees
+					hasIdempotencyKey := req.Header.Get("Idempotency-Key") != "" || req.Header.Get("X-Idempotency-Key") != ""
+					if !hasIdempotencyKey {
+						// No idempotency guarantee - mark as exhausted to prevent resend
+						return &retry.ExhaustedError{Err: err}
+					}
 				}
 				if attempts <= cfg.MaxRetries && req.Body != nil && req.Body != http.NoBody {
 					var bodyErr error

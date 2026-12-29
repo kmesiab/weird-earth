@@ -88,7 +88,10 @@ func TestTransportReplaysPostBody(t *testing.T) {
 
 	tp := &Transport{Base: http.DefaultTransport, Config: retry.Config{MaxRetries: 1, BaseDelay: time.Millisecond, MaxDelay: time.Second}}
 	client := &http.Client{Transport: tp}
-	resp, err := client.Post(srv.URL, "application/json", strings.NewReader(`{"payload":"intact"}`))
+	req, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(`{"payload":"intact"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "test-key")
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -216,7 +219,10 @@ func TestTransportReplaysPostBodyAfterNetworkError(t *testing.T) {
 		Config: retry.Config{MaxRetries: 1, BaseDelay: time.Millisecond},
 	}
 	client := transport.Client()
-	resp, err := client.Post("http://example.com", "application/json", strings.NewReader(payload))
+	req, _ := http.NewRequest(http.MethodPost, "http://example.com", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "test-key")
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("POST failed after a retryable network error: %v", err)
 	}
